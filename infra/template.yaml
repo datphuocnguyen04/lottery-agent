@@ -24,6 +24,8 @@ Resources:
         - { AttributeName: group, AttributeType: S }
         - { AttributeName: id, AttributeType: S }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+      # Backups, because reverting a merge brings back the code but not the tickets.
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 35 }
       DeletionProtectionEnabled: true
 
   # ---- messages wait here, in one line per person

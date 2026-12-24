@@ -8,7 +8,7 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 - **Typed tickets:** one per line, such as `Bến Tre 776550 22/12` or `Mega 8 13 16 33 36 43 20/12`.
 - **Quantities:** identical tickets are saved once, with a quantity. In a photo they are counted; when typing, add `x2`. Sending more later adds to the total.
 - **Evening check:** tickets waiting for a draw are checked at 19:00, 20:00 and 21:30, Vietnam time.
-- **Clean-up:** saved tickets are deleted one month after their draw, wins too.
+- **Clean-up:** saved tickets are deleted one month after their draw, wins too. On AWS, backups keep them for up to 35 days longer.
 - **Regions:** the place on the ticket decides whether it is XSMN, XSMT or XSMB, and the region is saved with it. `XSMB 47422 22/12` works without a place, because the North has one draw a day.
 - **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
 - **Other people:** you decide who else may use your bot. Everybody has their own tickets and results.
