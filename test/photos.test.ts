@@ -3,9 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { answerOf, confirmMessage, readPhotoItems, reminder, sortPhotoTickets } from "../lib/photos.ts";
 import type { Outcome } from "../lib/results.ts";
+import { TEXTS } from "../lib/texts/index.ts";
 import type { Ticket } from "../lib/tickets.ts";
 
 const TODAY = "2026-12-23";
+const { en } = TEXTS;
 const one = (item: object) => readPhotoItems([item], TODAY);
 
 test("Good photos become tickets", () => {
@@ -36,18 +38,18 @@ test("Anything unclear is refused, never guessed", () => {
 
 test("Only a clear yes or no counts as an answer", () => {
   for (const w of ["yes", "Yes!", " OK ", "có", "Đúng"]) assert.equal(answerOf(w), "yes", w);
-  for (const w of ["no", "Không", "sai."]) assert.equal(answerOf(w), "no", w);
+  for (const w of ["no", "Không", "ko", "sai."]) assert.equal(answerOf(w), "no", w);
   for (const w of ["yes but the last digit is 5", "Bến Tre 776550", "", "not ok"]) assert.equal(answerOf(w), null, w);
 });
 
 test("The confirmation shows every digit", () => {
   const { tickets } = one({ game: "province", province: "Bến Tre", numbers: "000111", draw_date: "22/12/2026" });
-  assert.match(confirmMessage([{ ticket: tickets[0], quantity: 1, saved: 0, result: "" }]), /• Bến Tre 000111, 22\/12\/2026/);
+  assert.match(confirmMessage([{ ticket: tickets[0], quantity: 1, saved: 0, result: "" }], en), /• Bến Tre 000111, 22\/12\/2026/);
 });
 
 const bt = (numbers: string): Ticket => ({ game: "south", province: "bentre", numbers, code: "", drawDate: "2026-12-22" });
-const won: Outcome = { status: "won", prizes: [{ name: "8th prize", amount: 100_000 }], total: 100_000 };
-const pending: Outcome = { status: "pending", reason: "I could not reach the results" };
+const won: Outcome = { status: "won", prizes: [{ name: "8", amount: 100_000 }], total: 100_000 };
+const pending: Outcome = { status: "pending", reason: "unreachable" };
 
 test("One photo, many tickets: only wins and open tickets are held", () => {
   const { held, report } = sortPhotoTickets([
@@ -56,7 +58,7 @@ test("One photo, many tickets: only wins and open tickets are held", () => {
     { ticket: bt("333333"), quantity: 1, outcome: { status: "no-draw" } },
     { ticket: bt("444444"), quantity: 1, outcome: null },
     { ticket: bt("555555"), quantity: 1, outcome: pending },
-  ]);
+  ], en);
   assert.deepEqual(held.map((h) => h.ticket.numbers), ["111161", "444444", "555555"]);
   assert.match(held[0].result, /YOU WON\n\nBến Tre 111161/);
   assert.doesNotMatch(held[0].result, /222222/); // each row stores its own result only
@@ -68,17 +70,17 @@ test("One photo, many tickets: only wins and open tickets are held", () => {
 });
 
 test("Nothing to save: nothing is held. Sites down: held, never called lost", () => {
-  assert.deepEqual(sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: { status: "lost" } }]).held, []);
-  const down = sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: pending }]);
+  assert.deepEqual(sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: { status: "lost" } }], en).held, []);
+  const down = sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: pending }], en);
   assert.equal(down.held.length, 1);
   assert.equal(down.report, "");
 });
 
 test("A win that was not confirmed is never described as unchecked", () => {
   const held = [{ ticket: bt("111161"), quantity: 1, saved: 0, result: "won" }, { ticket: bt("444444"), quantity: 1, saved: 0, result: "" }];
-  assert.match(reminder(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ Not checked:\n• Bến Tre 444444/);
-  assert.match(confirmMessage(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ No result yet:\n• Bến Tre 444444/);
-  assert.doesNotMatch(reminder(held.slice(0, 1)), /Not checked/);
+  assert.match(reminder(held, en), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ Not checked:\n• Bến Tre 444444/);
+  assert.match(confirmMessage(held, en), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ No result yet:\n• Bến Tre 444444/);
+  assert.doesNotMatch(reminder(held.slice(0, 1), en), /Not checked/);
 });
 
 test("Dates are read however the ticket prints them", () => {
@@ -103,7 +105,7 @@ test("Provinces are known by the longer names that tickets print", () => {
 
 test("The confirmation shows the quantity and the new total", () => {
   const held = [{ ticket: bt("444444"), quantity: 2, saved: 0, result: "" }, { ticket: bt("555555"), quantity: 1, saved: 2, result: "" }];
-  const message = confirmMessage(held);
+  const message = confirmMessage(held, en);
   assert.match(message, /444444, 22\/12\/2026 \(×2\)/);
   assert.match(message, /555555, 22\/12\/2026 \(×1 more, ×3 in total\)/);
 });

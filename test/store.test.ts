@@ -11,7 +11,7 @@ import { DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dy
 import type { Row, SavedLot, Store } from "../agent/bot.ts";
 import { filePeople, fileStore } from "../agent/file-store.ts";
 import type { People, Person } from "../agent/people.ts";
-import { dynamoPeople, dynamoStore } from "../agent/store.ts";
+import { dynamoFailedChecks, dynamoPeople, dynamoStore } from "../agent/store.ts";
 import type { Ticket } from "../lib/tickets.ts";
 
 const ticket = (numbers: string): Ticket => ({ game: "south", province: "bentre", numbers, code: "", drawDate: "2026-12-29" });
@@ -144,6 +144,17 @@ for (const [name, create] of Object.entries(stores)) {
     await people.add(lan); // the first message, delivered again
     assert.deepEqual([await people.find("22"), await people.list()], [{ ...lan, access: "blocked" }, [{ ...lan, access: "blocked" }]]);
   });
+
+  test(`${name}: each person's settings are kept, without letting anybody in`, async () => {
+    const { people } = await create();
+    assert.deepEqual(await people.settings("22"), {});
+    await people.saveSettings("22", { language: "vi" });
+    await people.saveSettings("1", { language: "en" });
+    await people.saveSettings("22", {});
+    assert.deepEqual([await people.settings("22"), await people.settings("1")], [{ language: "vi" }, { language: "en" }]);
+    await people.saveSettings("22", { language: "en" });
+    assert.deepEqual([await people.settings("22"), await people.list(), await people.find("22")], [{ language: "en" }, [], null]);
+  });
 }
 
 test("DynamoDB: a ticket saved before quantities existed counts as one", { skip: !client }, async () => {
@@ -154,6 +165,16 @@ test("DynamoDB: a ticket saved before quantities existed counts as one", { skip:
   assert.deepEqual(await summary(store), ["111111 waiting-photo ×1"]);
   await store.move(await store.open(), "won", "prize");
   assert.deepEqual([await summary(store), await store.finished(ticket("111111"))], [[], 1]);
+});
+
+test("DynamoDB: the failed checks of the watcher are counted apart from tickets and people", { skip: !client }, async () => {
+  const [table, db] = [await dynamoTable(client!), DynamoDBDocumentClient.from(client!)];
+  const failedChecks = dynamoFailedChecks(table, db);
+  assert.equal(await failedChecks.read(), 0);
+  await failedChecks.save(2);
+  assert.equal(await failedChecks.read(), 2);
+  await failedChecks.save(0);
+  assert.deepEqual([await failedChecks.read(), await dynamoStore(table, db).open(), await dynamoPeople(table, db).list()], [0, [], []]);
 });
 
 test("DynamoDB: every saved ticket states its region", { skip: !client }, async () => {

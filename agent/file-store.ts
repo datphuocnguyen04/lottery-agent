@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import type { PhotoItem } from "../lib/photos.ts";
 import { keepUntil, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
-import type { People, Person } from "./people.ts";
+import type { People, Person, Settings } from "./people.ts";
 
 const ONE_DAY = 86_400_000;
 
@@ -121,7 +121,8 @@ export function fileStore(path: string, now = () => Date.now()): FileStore {
 }
 
 export function filePeople(path: string): People {
-  const { read, change } = jsonFile<{ people: Person[] }>(path, ({ people = [] }) => ({ people }));
+  type Data = { people: Person[]; settings: Record<string, Settings> };
+  const { read, change } = jsonFile<Data>(path, ({ people = [], settings = {} }) => ({ people, settings }));
   const find = (people: Person[], chat: string) => people.find((p) => p.chat === chat) ?? null;
 
   return {
@@ -137,5 +138,7 @@ export function filePeople(path: string): People {
         if (person) person.access = access;
         return person;
       }),
+    settings: async (chat) => read().settings[chat] ?? {},
+    saveSettings: async (chat, changes) => change(({ settings }) => void (settings[chat] = { ...settings[chat], ...changes })),
   };
 }

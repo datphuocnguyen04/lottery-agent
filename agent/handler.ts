@@ -1,31 +1,25 @@
-// Where AWS starts the agent: queued work, the evening schedule, and setup commands.
+// Where AWS starts the agent: queued work, the evening schedule, the watcher's question, and setup commands.
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { ChangeMessageVisibilityCommand, SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
-import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { env, readKeys } from "./aws.ts";
 import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
-import { setMenu } from "./guide.ts";
-import type { World } from "./people.ts";
+import { tellNews } from "./notices.ts";
+import { fillMenus, type World } from "./people.ts";
 import { handleQueued, queueEvening, type Queue, type QueueRecord } from "./queue.ts";
 import { dynamoPeople, dynamoStore } from "./store.ts";
-import { telegram } from "./telegram.ts";
+import { telegram, type WebhookInfo } from "./telegram.ts";
 
-type SetupCommand = "status" | "menu" | "connect";
+type SetupCommand = "status" | "upgraded" | "connect";
 type Event = {
   Records?: (QueueRecord & { messageId: string; receiptHandle: string })[];
   evening?: boolean; last?: boolean;
+  heartbeat?: boolean;
   setup?: SetupCommand | "read"; fileId?: string;
 };
 
-const env = (name: string): string => {
-  const value = process.env[name];
-  if (!value) throw new Error(`missing setting ${name}`);
-  return value;
-};
-
 const RETRY_AFTER_SECONDS = 60;
-const ssm = new SSMClient({});
 const sqs = new SQSClient({});
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
@@ -34,15 +28,8 @@ let cached: { keys: Keys; until: number } | undefined;
 
 async function loadKeys(): Promise<Keys> {
   if (cached && Date.now() < cached.until) return cached.keys;
-  const prefix = env("KEY_PREFIX");
-  const names = { botToken: `${prefix}/telegram-bot-token`, geminiKey: `${prefix}/gemini-api-key`, webhookSecret: `${prefix}/webhook-secret` };
-  const found = await ssm.send(new GetParametersCommand({ Names: Object.values(names), WithDecryption: true }));
-  const read = (name: string) => {
-    const value = found.Parameters?.find((p) => p.Name === name)?.Value?.trim();
-    if (!value) throw new Error(`missing key ${name}`);
-    return value;
-  };
-  const keys = { botToken: read(names.botToken), geminiKey: read(names.geminiKey), webhookSecret: read(names.webhookSecret) };
+  const read = await readKeys("telegram-bot-token", "gemini-api-key", "webhook-secret");
+  const keys = { botToken: read["telegram-bot-token"], geminiKey: read["gemini-api-key"], webhookSecret: read["webhook-secret"] };
   cached = { keys, until: Date.now() + 5 * 60_000 };
   return keys;
 }
@@ -57,6 +44,7 @@ function connectWorld({ botToken, geminiKey }: Keys): World {
     ticketsOf: (chat) => dynamoStore(table, db, chat === ownerChatId ? undefined : chat),
     readPhoto: async (fileId) => readPhotoWithGemini(await bot.openFile(fileId), { apiKey: geminiKey, model: env("GEMINI_MODEL") }),
     send: bot.send,
+    setMenu: bot.setMenu,
     download,
     now: () => new Date(),
   };
@@ -67,18 +55,25 @@ const connectQueue = ({ webhookSecret }: Keys): Queue => ({
   add: (line, body) => sqs.send(new SendMessageCommand({ QueueUrl: env("QUEUE_URL"), MessageGroupId: line, MessageBody: body })),
 });
 
+/** Fails if messages do not arrive here or cannot be answered. */
+async function heartbeat({ botToken }: Keys, { people }: World): Promise<object> {
+  await Promise.all([telegram(botToken).checkDelivery(env("WEBHOOK_URL")), people.list()]);
+  return { working: true };
+}
+
 /** Runs inside AWS so that the bot token never has to leave it. */
-async function setup(command: SetupCommand, keys: Keys): Promise<object> {
+async function setup(command: SetupCommand, keys: Keys, world: World): Promise<object> {
   const bot = telegram(keys.botToken);
   if (command === "connect") {
     await bot.call("setWebhook", {
       url: env("WEBHOOK_URL"), secret_token: keys.webhookSecret, allowed_updates: ["message"], max_connections: 1,
     });
   }
-  if (command === "connect" || command === "menu") await setMenu(bot, env("OWNER_CHAT_ID"));
+  if (command !== "status") await fillMenus(world);
+  if (command === "upgraded") await tellNews(world);
   const [me, hook, ...pages] = await Promise.all([
     bot.call<{ username?: string }>("getMe", {}),
-    bot.call<{ url?: string; pending_update_count?: number; last_error_message?: string }>("getWebhookInfo", {}),
+    bot.call<WebhookInfo>("getWebhookInfo", {}),
     ...["https://www.minhngoc.net/ket-qua-xo-so/mien-nam.html", "https://xskt.com.vn/xsmn", "https://xskt.com.vn/rss-feed/mien-nam-xsmn.rss"].map(
       (url) => download(url),
     ),
@@ -98,7 +93,8 @@ export async function handler(event: Event): Promise<unknown> {
   const world = connectWorld(keys);
   // Tries a photo without saving or sending anything.
   if (event.setup === "read") return world.readPhoto(event.fileId ?? "");
-  if (event.setup) return setup(event.setup, keys);
+  if (event.setup) return setup(event.setup, keys, world);
+  if (event.heartbeat) return heartbeat(keys, world);
 
   const queue = connectQueue(keys);
   if (event.evening) return queueEvening({ last: event.last ?? false }, queue, world);

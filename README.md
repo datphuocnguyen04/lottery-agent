@@ -7,14 +7,18 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 - **Photos:** Google Gemini reads every ticket in the picture. Finished draws are checked at once.
 - **Typed tickets:** one per line, such as `Bến Tre 776550 22/12` or `Mega 8 13 16 33 36 43 20/12`. Or several in one line with commas: `Bến Tre 776550, 776551 22/12`.
 - **Quantities:** identical tickets are saved once, with a quantity. In a photo they are counted; when typing, add `x2`. Sending more later adds to the total.
+- **Links:** every result names the pages to check it again: Minh Ngọc and xskt.com.vn for the traditional lottery, Minh Ngọc and Vietlott for Mega and Power.
 - **Evening check:** tickets waiting for a draw are checked at 19:00, 20:00 and 21:30, Vietnam time.
 - **Clean-up:** saved tickets are deleted one month after their draw, wins too. On AWS, backups keep them for up to 35 days longer.
 - **Regions:** the place on the ticket decides whether it is XSMN, XSMT or XSMB, and the region is saved with it. `XSMB 47422 22/12` works without a place, because the North has one draw a day.
 - **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
 - **Other people:** you decide who else may use your bot. Everybody has their own tickets and results.
 - **Guide:** Start shows a welcome, and Telegram's Menu button explains photos, typing and results.
+- **Languages:** Vietnamese and English. The bot starts in the language of your Telegram app, and `/vi` or `/en` changes it. Everybody has their own.
+- **News:** after an upgrade, the bot tells everybody once what is new.
+- **Outages:** on AWS, a second small function checks every ten minutes whether the bot works. After two failed checks in a row it tells everybody, and again when the bot is back.
 
-Results come from unofficial websites, and AI can misread a digit. Check a ticket yourself before you throw it away.
+Results come from unofficial websites, and AI can misread a digit. So every result comes with links to check it again: do that before you throw a ticket away.
 
 ## Architecture
 
@@ -25,7 +29,8 @@ Results come from unofficial websites, and AI can misread a digit. Check a ticke
 1. Telegram sends each message to API Gateway, which puts it in a queue and answers at once.
 2. The Lambda function takes each person's messages one at a time, opens the photo and asks Gemini to read it.
 3. It compares the tickets with two results websites and replies.
-4. After you answer "yes", wins and tickets waiting for a draw are saved in DynamoDB.
+4. After you answer "yes" (or "có"), wins and tickets waiting for a draw are saved in DynamoDB.
+5. Every ten minutes a second function, the watcher, asks the first one whether it works. A bot that does not start could not tell anybody itself.
 
 ## Let other people use your bot
 
@@ -66,14 +71,14 @@ Needs Node.js 24.
 npm ci
 npm test          # tests, with fake Telegram, Gemini and database
 npm run check     # type check
-npm run build     # bundle to dist/index.mjs
+npm run build     # bundle both functions to dist/
 ```
 
 Or with only Docker:
 
 ```
 docker build --target check .                      # type check and tests
-docker build --target bundle --output dist .       # build the bundle
+docker build --target bundle --output dist .       # bundle both functions
 docker build -t lottery-agent .                    # the agent as AWS Lambda runs it
 ```
 
@@ -100,7 +105,7 @@ Only needed to run the bot all day without your own computer.
 1. Store three `SecureString` entries in Parameter Store: `/lottery-agent/telegram-bot-token`, `/lottery-agent/gemini-api-key` and `/lottery-agent/webhook-secret` (a long random text of letters and digits).
 2. Create the code bucket and the two roles.
 3. Create the `lottery-agent` stack from [`infra/template.yaml`](infra/template.yaml). `OwnerChatId` is your own Telegram chat ID.
-4. Press Start in the chat with your bot, then invoke the function with `{"setup":"connect"}`. This connects the bot and fills its Menu button.
+4. Press Start in the chat with your bot, then invoke the agent's function with `{"setup":"connect"}`. This connects the bot and fills its Menu button.
 
 ## License
 

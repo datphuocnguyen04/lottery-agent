@@ -136,6 +136,38 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: lambda:InvokeFunction # the watcher asks the agent whether it works
+                # By its name: naming the agent itself would make it and this role wait for each other.
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-Agent-*"
+
+  # ---- the watcher. A function of its own, because an agent that does not start cannot tell anybody about it.
+  Watcher:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: watcher.handler
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      MemorySize: 256
+      Timeout: 150
+      Role: !GetAtt AgentRole.Arn
+      LoggingConfig: { LogGroup: !Ref Logs }
+      Environment:
+        Variables:
+          AGENT_NAME: !Ref Agent
+          TABLE_NAME: !Ref Tickets
+          KEY_PREFIX: !Ref KeyPrefix
+          OWNER_CHAT_ID: !Ref OwnerChatId
+  Watch:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: rate(10 minutes)
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !GetAtt Watcher.Arn
+        RoleArn: !GetAtt ScheduleRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 0 } # the next check comes soon anyway
 
   # ---- evening checks, Vietnam time.
   EveningCheck:
@@ -162,7 +194,7 @@ Resources:
         - PolicyName: start
           PolicyDocument:
             Version: "2012-10-17"
-            Statement: [{ Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt Agent.Arn }]
+            Statement: [{ Effect: Allow, Action: lambda:InvokeFunction, Resource: [!GetAtt Agent.Arn, !GetAtt Watcher.Arn] }]
 
 Outputs:
   AgentName: { Value: !Ref Agent }

@@ -1,7 +1,10 @@
 // Reads results and decides prizes. Pure: no network, no clock.
+import { linksFor } from "./sources.ts";
+import type { Say, Texts } from "./texts/index.ts";
 import { describeLot, makeDate, plain, provinceKey, type Lot, type Region, type Ticket } from "./tickets.ts";
 
-export type Prize = { name: string; amount: number | null; note?: string };
+type PrizeName = keyof Texts["prize"];
+export type Prize = { name: PrizeName; amount: number | null; note?: Say };
 
 /** Prize level ("DB", "1".."8") to the drawn numbers. */
 export type Draw = { levels: Record<string, string[]>; codes?: string[] };
@@ -10,7 +13,7 @@ export type Outcome =
   | { status: "won"; prizes: Prize[]; total: number; oneSite?: boolean }
   | { status: "lost"; oneSite?: boolean }
   | { status: "no-draw" }
-  | { status: "pending"; reason: string };
+  | { status: "pending"; reason: keyof Texts["pending"] };
 
 /** level: [how many numbers, digits in each] */
 const SOUTH_SHAPE: Record<string, [number, number]> = {
@@ -200,26 +203,21 @@ export function parseVietlott(jsonl: string, game: "mega" | "power"): VietlottDr
 // ---------------------------------------------------------------- prizes
 
 // Tây Ninh lottery company, xosotayninh.com.vn/trung-thuong/co-cau-giai-thuong. 10,000 VND ticket.
-const SOUTH_AMOUNT: Record<string, number> = {
+const SOUTH_AMOUNT = {
   DB: 2_000_000_000, "1": 30_000_000, "2": 15_000_000, "3": 10_000_000, "4": 3_000_000,
   "5": 1_000_000, "6": 400_000, "7": 200_000, "8": 100_000,
 };
 // Thủ Đô lottery company, xosothudo.com.vn, plan from 01/04/2026. 10,000 VND ticket.
-const NORTH_AMOUNT: Record<string, number> = {
+const NORTH_AMOUNT = {
   "1": 10_000_000, "2": 5_000_000, "3": 1_000_000, "4": 400_000, "5": 200_000, "6": 100_000, "7": 40_000,
 };
-const PRIZE_NAME: Record<string, string> = {
-  DB: "Special prize (Đặc biệt)", "1": "1st prize (Giải nhất)", "2": "2nd prize (Giải nhì)", "3": "3rd prize (Giải ba)",
-  "4": "4th prize (Giải tư)", "5": "5th prize (Giải năm)", "6": "6th prize (Giải sáu)", "7": "7th prize (Giải bảy)",
-  "8": "8th prize (Giải tám)",
-};
 
-function lowerPrizes(number: string, draw: Draw, amounts: Record<string, number>): Prize[] {
+function lowerPrizes(number: string, draw: Draw, amounts: Partial<Record<PrizeName, number>>): Prize[] {
   const prizes: Prize[] = [];
-  for (const level of Object.keys(amounts)) {
+  for (const [level, amount] of Object.entries(amounts)) {
     if (level === "DB") continue;
     for (const drawn of draw.levels[level]) {
-      if (number.endsWith(drawn)) prizes.push({ name: PRIZE_NAME[level], amount: amounts[level] });
+      if (number.endsWith(drawn)) prizes.push({ name: level as PrizeName, amount });
     }
   }
   return prizes;
@@ -229,9 +227,9 @@ function southPrizes(number: string, draw: Draw): Prize[] {
   const special = draw.levels.DB[0];
   const wrong = [...number].map((d, i) => (d === special[i] ? -1 : i)).filter((i) => i >= 0);
   const prizes: Prize[] = [];
-  if (wrong.length === 0) prizes.push({ name: PRIZE_NAME.DB, amount: SOUTH_AMOUNT.DB });
-  else if (wrong.length === 1 && wrong[0] === 0) prizes.push({ name: "Special runner-up (Phụ đặc biệt)", amount: 50_000_000 });
-  else if (wrong.length === 1) prizes.push({ name: "Consolation (Khuyến khích)", amount: 6_000_000 });
+  if (wrong.length === 0) prizes.push({ name: "DB", amount: SOUTH_AMOUNT.DB });
+  else if (wrong.length === 1 && wrong[0] === 0) prizes.push({ name: "runnerUp", amount: 50_000_000 });
+  else if (wrong.length === 1) prizes.push({ name: "consolation", amount: 6_000_000 });
   return [...prizes, ...lowerPrizes(number, draw, SOUTH_AMOUNT)];
 }
 
@@ -243,20 +241,18 @@ function northPrizes(number: string, code: string, draw: Draw): Prize[] {
     if (code && codes.length > 0) {
       prizes.push(
         codes.some((c) => Number(c) === Number(code))
-          ? { name: PRIZE_NAME.DB, amount: 500_000_000 }
-          : { name: "Special runner-up (Phụ đặc biệt)", amount: 25_000_000 },
+          ? { name: "DB", amount: 500_000_000 }
+          : { name: "runnerUp", amount: 25_000_000 },
       );
     } else {
       prizes.push({
-        name: "Special prize number (Đặc biệt)",
+        name: "specialNumber",
         amount: null,
-        note:
-          "check the serial code on the ticket: 500,000,000 VND if it matches, 25,000,000 VND if not." +
-          (codes.length > 0 ? ` Winning codes: ${codes.join(", ")}` : ""),
+        note: ({ prizeNote }) => prizeNote.checkCode + (codes.length > 0 ? prizeNote.winningCodes(codes) : ""),
       });
     }
   } else if (number.slice(-2) === special.slice(-2)) {
-    prizes.push({ name: "Consolation (Khuyến khích)", amount: 40_000 });
+    prizes.push({ name: "consolation", amount: 40_000 });
   }
   return [...prizes, ...lowerPrizes(number, draw, NORTH_AMOUNT)];
 }
@@ -266,12 +262,12 @@ function vietlottPrizes(numbers: string, game: "mega" | "power", result: number[
   const main = new Set(result.slice(0, 6));
   const picks = numbers.split(" ").map(Number);
   const hits = picks.filter((n) => main.has(n)).length;
-  const note = "amount changes every draw, see vietlott.vn";
-  if (hits === 6) return [{ name: game === "mega" ? "Jackpot" : "Jackpot 1", amount: null, note }];
-  if (game === "power" && hits === 5 && picks.includes(result[6])) return [{ name: "Jackpot 2", amount: null, note }];
+  const note: Say = ({ prizeNote }) => prizeNote.jackpot;
+  if (hits === 6) return [{ name: game === "mega" ? "jackpot" : "jackpot1", amount: null, note }];
+  if (game === "power" && hits === 5 && picks.includes(result[6])) return [{ name: "jackpot2", amount: null, note }];
   const amounts: Record<number, number> =
     game === "mega" ? { 5: 10_000_000, 4: 300_000, 3: 30_000 } : { 5: 40_000_000, 4: 500_000, 3: 50_000 };
-  const names: Record<number, string> = { 5: PRIZE_NAME["1"], 4: PRIZE_NAME["2"], 3: PRIZE_NAME["3"] };
+  const names: Record<number, PrizeName> = { 5: "1", 4: "2", 3: "3" };
   return amounts[hits] ? [{ name: names[hits], amount: amounts[hits] }] : [];
 }
 
@@ -282,7 +278,7 @@ const outcome = (prizes: Prize[]): Outcome =>
 
 export function checkTraditional(t: Ticket, merged: Merged): Outcome {
   const key = t.game === "north" ? "north" : t.province;
-  if (merged.conflicts.includes(key)) return { status: "pending", reason: "the result sites disagree" };
+  if (merged.conflicts.includes(key)) return { status: "pending", reason: "conflict" };
   const draw = merged.draws[key];
   if (draw) {
     const found = outcome(t.game === "north" ? northPrizes(t.numbers, t.code, draw) : southPrizes(t.numbers, draw));
@@ -291,57 +287,55 @@ export function checkTraditional(t: Ticket, merged: Merged): Outcome {
   // Other provinces in the region have finished: probably the wrong date or province on the ticket.
   // The North draws daily, so a missing North result always means "not yet".
   if (t.game !== "north" && !merged.unsettled && Object.keys(merged.draws).length >= 2) return { status: "no-draw" };
-  return { status: "pending", reason: "results not published yet" };
+  return { status: "pending", reason: "unpublished" };
 }
 
 export function checkVietlott(t: Ticket, draws: VietlottDraw[]): Outcome {
   const game = t.game as "mega" | "power";
   const matching = draws.filter((d) => d.date === t.drawDate);
   if (matching.length === 1) return outcome(vietlottPrizes(t.numbers, game, matching[0].result));
-  if (matching.length > 1) return { status: "pending", reason: "the source lists two draws for that date" };
+  if (matching.length > 1) return { status: "pending", reason: "twoDraws" };
   if (draws.some((d) => d.date < t.drawDate) && draws.some((d) => d.date > t.drawDate)) return { status: "no-draw" };
-  return { status: "pending", reason: "results not published yet" };
+  return { status: "pending", reason: "unpublished" };
 }
 
 // ---------------------------------------------------------------- messages
 
-export const money = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",") + " VND";
+type Result = Lot & { outcome: Outcome };
 
-export function buildReport(items: (Lot & { outcome: Outcome })[]): string {
-  const lines: string[] = [];
+function winLines(won: Result[], texts: Texts): string[] {
+  const { report, money, prize } = texts;
+  const lines = [report.won(won.reduce((sum, { quantity }) => sum + quantity, 0))];
+  for (const { ticket, quantity, outcome: o } of won) {
+    if (o.status !== "won") continue;
+    lines.push("", describeLot({ ticket, quantity }));
+    for (const { name, amount, note } of o.prizes) {
+      lines.push(`• ${prize[name]}${amount !== null ? `: ${money(amount)}` : ""}${note ? ` (${note(texts)})` : ""}`);
+    }
+    const known = o.prizes.filter((p) => p.amount !== null).length;
+    if (known > 0 && quantity > 1) {
+      lines.push(report.totalFor(quantity, money(o.total * quantity)) + (known < o.prizes.length ? report.plusOpenPrize : ""));
+    } else if (known > 1) lines.push(report.total(money(o.total)));
+  }
+  return [...lines, "", report.beforeClaim];
+}
+
+export function buildReport(items: Result[], texts: Texts): string {
+  const { report, pending } = texts;
   const pick = (status: Outcome["status"]) => items.filter((i) => i.outcome.status === status);
+  const section = (title: string, list: Result[], extra: (o: Outcome) => string = () => "") =>
+    list.length > 0 ? [title, ...list.map((i) => `• ${describeLot(i)}${extra(i.outcome)}`)] : [];
 
   const won = pick("won");
-  if (won.length > 0) {
-    const count = won.reduce((sum, { quantity }) => sum + quantity, 0);
-    lines.push(count === 1 ? "🎉 YOU WON" : `🎉 YOU WON on ${count} tickets`);
-    for (const { ticket, quantity, outcome: o } of won) {
-      if (o.status !== "won") continue;
-      lines.push("", describeLot({ ticket, quantity }));
-      for (const p of o.prizes) {
-        lines.push(`• ${p.name}${p.amount !== null ? `: ${money(p.amount)}` : ""}${p.note ? ` (${p.note})` : ""}`);
-      }
-      const known = o.prizes.filter((p) => p.amount !== null).length;
-      if (known > 0 && quantity > 1) {
-        const rest = known < o.prizes.length ? ", plus the prize without a fixed amount" : "";
-        lines.push(`Total for ${quantity} tickets: ${money(o.total * quantity)}${rest}`);
-      } else if (known > 1) lines.push(`Total: ${money(o.total)}`);
-    }
-    lines.push("", "Prizes are for each 10,000 VND ticket, before tax. Confirm with the lottery company before you claim.");
-  }
-
-  const section = (title: string, list: typeof items, extra: (o: Outcome) => string = () => "") => {
-    if (list.length === 0) return;
-    if (lines.length > 0) lines.push("");
-    lines.push(title, ...list.map((i) => `• ${describeLot(i)}${extra(i.outcome)}`));
-  };
-  section("No prize:", pick("lost"));
-  section("No draw found for that place and date. Please check the ticket and send it again:", pick("no-draw"));
-  section("No result yet, I will check again:", pick("pending"), (o) => (o.status === "pending" ? ` (${o.reason})` : ""));
-  section(
-    "⚠️ Only one results site had these, so please check them yourself:",
-    items.filter((i) => "oneSite" in i.outcome && i.outcome.oneSite),
-  );
-  if (pick("lost").length > 0) lines.push("", "Results are from unofficial sites. Check once more before you throw a ticket away.");
-  return lines.join("\n");
+  return [
+    won.length > 0 ? winLines(won, texts) : [],
+    section(report.noPrize, pick("lost")),
+    section(report.noDraw, pick("no-draw")),
+    section(report.pending, pick("pending"), (o) => (o.status === "pending" ? ` (${pending[o.reason]})` : "")),
+    section(report.oneSite, items.filter((i) => "oneSite" in i.outcome && i.outcome.oneSite)),
+    [report.links, ...linksFor(items.map(({ ticket }) => ticket))],
+  ]
+    .filter((part) => part.length > 0)
+    .map((part) => part.join("\n"))
+    .join("\n\n");
 }

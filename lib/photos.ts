@@ -1,6 +1,7 @@
 // Turns what the AI read from a ticket photo into tickets. Pure: no network, no clock.
 // Every ticket goes through parseTicketLine, so a photo passes the same checks as typed text.
 import { buildReport, type Outcome } from "./results.ts";
+import type { Say, Texts } from "./texts/index.ts";
 import { describeLot, describeTicket, parseTicketLine, type Lot, type Ticket } from "./tickets.ts";
 
 export type PhotoItem = { game?: unknown; province?: unknown; numbers?: unknown; code?: unknown; draw_date?: unknown };
@@ -14,20 +15,20 @@ export const PHOTO_INSTRUCTIONS = `The photo shows one or more Vietnamese lotter
 
 const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 
-export function readPhotoItems(items: PhotoItem[], today: string): { tickets: Ticket[]; problems: string[] } {
+export function readPhotoItems(items: PhotoItem[], today: string): { tickets: Ticket[]; problems: Say[] } {
   const tickets: Ticket[] = [];
-  const problems: string[] = [];
+  const problems: Say[] = [];
   items.forEach((item, i) => {
     const game = text(item.game);
     const numbers = text(item.numbers);
     const date = text(item.draw_date).replace(/\s*[-.\/]\s*/g, "/"); // tickets also print 21-12-2026
     const place = game === "north" ? "Miền Bắc" : game === "province" ? text(item.province) : game;
-    const fail = (why: string) => problems.push(`• Ticket ${i + 1}${numbers ? ` (${place} ${numbers})` : ""}: ${why}`);
+    const fail = (why: Say) => problems.push((t) => t.photo.problem(i + 1, numbers && `${place} ${numbers}`, why(t)));
 
-    if (!["north", "province", "mega", "power"].includes(game)) return fail("I can't check this kind of ticket");
-    if (!numbers || /[^\d\s,.-]/.test(numbers)) return fail("I could not read every digit, please type it");
+    if (!["north", "province", "mega", "power"].includes(game)) return fail((t) => t.problem.otherGame);
+    if (!numbers || /[^\d\s,.-]/.test(numbers)) return fail((t) => t.problem.unreadableNumber);
     // Typed tickets default to today. A photo must not: a wrong date would mean a wrong result.
-    if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(date)) return fail("I could not read the draw date, please type it");
+    if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(date)) return fail((t) => t.problem.unreadableDrawDate);
     // Traditional numbers may be printed with gaps ("009 825"); Vietlott gaps separate the picks.
     const clean = game === "mega" || game === "power" ? numbers.replace(/[^\d]+/g, " ") : numbers.replace(/\D/g, "");
     const code = game === "north" ? (text(item.code).match(/\d{1,2}/)?.[0] ?? "") : "";
@@ -41,7 +42,7 @@ export function readPhotoItems(items: PhotoItem[], today: string): { tickets: Ti
 export function answerOf(message: string): "yes" | "no" | null {
   const word = message.normalize("NFC").trim().toLowerCase().replace(/[.!]+$/, "");
   if (["yes", "y", "ok", "có", "co", "đúng", "dung", "👍"].includes(word)) return "yes";
-  if (["no", "n", "không", "khong", "sai", "👎"].includes(word)) return "no";
+  if (["no", "n", "không", "khong", "ko", "sai", "👎"].includes(word)) return "no";
   return null;
 }
 
@@ -53,7 +54,7 @@ export type Held = Lot & { result: string };
 export type HeldAgain = Held & { saved: number };
 
 /** Only wins and open tickets may be stored. Losing tickets are shown in the report and forgotten. */
-export function sortPhotoTickets(checked: Checked[]): { held: Held[]; report: string } {
+export function sortPhotoTickets(checked: Checked[], texts: Texts): { held: Held[]; report: string } {
   const held: Held[] = [];
   const settled: (Lot & { outcome: Outcome })[] = [];
   for (const { ticket, quantity, outcome } of checked) {
@@ -62,35 +63,32 @@ export function sortPhotoTickets(checked: Checked[]): { held: Held[]; report: st
       continue;
     }
     settled.push({ ticket, quantity, outcome });
-    if (outcome.status === "won") held.push({ ticket, quantity, result: buildReport([{ ticket, quantity: 1, outcome }]) });
+    if (outcome.status === "won") held.push({ ticket, quantity, result: buildReport([{ ticket, quantity: 1, outcome }], texts) });
   }
   const notStored = settled.some((s) => s.outcome.status !== "won");
   const report = [
-    settled.length > 0 ? buildReport(settled) : "",
-    notStored ? "If I read a digit or date wrong, please type that ticket, like: Bến Tre 776550 22/12" : "",
+    settled.length > 0 ? buildReport(settled, texts) : "",
+    notStored ? texts.photo.misread : "",
   ];
   return { held, report: report.filter(Boolean).join("\n\n") };
 }
 
-export const describeAgain = ({ ticket, quantity, saved }: HeldAgain) =>
-  saved === 0 ? describeLot({ ticket, quantity }) : `${describeTicket(ticket)} (×${quantity} more, ×${quantity + saved} in total)`;
+export const describeAgain = ({ ticket, quantity, saved }: HeldAgain, { photo }: Texts) =>
+  saved === 0 ? describeLot({ ticket, quantity }) : `${describeTicket(ticket)} ${photo.addedAgain(quantity, quantity + saved)}`;
 
-const heldLists = (held: HeldAgain[], openTitle: string): string[] => {
+const heldLists = (held: HeldAgain[], openTitle: string, texts: Texts): string[] => {
   const list = (title: string, some: HeldAgain[]) =>
-    some.length > 0 ? [[title, ...some.map((h) => `• ${describeAgain(h)}`)].join("\n")] : [];
-  return [...list("🎉 Won:", held.filter((h) => h.result)), ...list(openTitle, held.filter((h) => !h.result))];
+    some.length > 0 ? [[title, ...some.map((h) => `• ${describeAgain(h, texts)}`)].join("\n")] : [];
+  return [...list(texts.photo.won, held.filter((h) => h.result)), ...list(openTitle, held.filter((h) => !h.result))];
 };
 
 /** Lists every unconfirmed ticket, so "yes" always means exactly the newest list. */
-export function confirmMessage(held: HeldAgain[]): string {
-  return [
-    "📷 Not saved yet. Please compare every digit with the ticket:",
-    ...heldLists(held, "⏳ No result yet:"),
-    'Reply "yes" to save all of these, or "no" to drop them and type them instead.',
-  ].join("\n\n");
+export function confirmMessage(held: HeldAgain[], texts: Texts): string {
+  const { compare, noResultYet, confirm } = texts.photo;
+  return [compare, ...heldLists(held, noResultYet, texts), confirm].join("\n\n");
 }
 
 /** Added to the evening report: unconfirmed tickets are not checked, so people must hear about them. */
-export function reminder(held: HeldAgain[]): string {
-  return ['⚠️ Not saved, still waiting for your "yes" or "no":', ...heldLists(held, "⏳ Not checked:")].join("\n\n");
+export function reminder(held: HeldAgain[], texts: Texts): string {
+  return [texts.photo.unanswered, ...heldLists(held, texts.photo.notChecked, texts)].join("\n\n");
 }

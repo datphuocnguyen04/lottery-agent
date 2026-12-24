@@ -104,6 +104,27 @@
         <mxCell id="web" value="&lt;b&gt;Result sites&lt;/b&gt;&lt;br&gt;Winning numbers" style="rounded=1;whiteSpace=wrap;html=1;fontSize=14;fillColor=#F2F4F7;strokeColor=#879196;fontColor=#232F3E;" vertex="1" parent="1">
           <mxGeometry x="1130" y="375" width="150" height="70" as="geometry" />
         </mxCell>
+        <mxCell id="e12" value="Every 10 min" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;strokeColor=#545B64;fontColor=#232F3E;fontSize=12;verticalAlign=bottom;exitX=0;exitY=0.5;exitPerimeter=0;entryX=1;entryY=0.5;entryPerimeter=0;" edge="1" parent="1" source="sch" target="watch">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" value="Does it work?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;strokeColor=#545B64;fontColor=#232F3E;fontSize=12;verticalAlign=bottom;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;" edge="1" parent="1" source="watch" target="fn">
+          <mxGeometry relative="1" as="geometry" x="-0.05">
+            <Array as="points">
+              <mxPoint x="607" y="256" />
+              <mxPoint x="772" y="256" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e14" value="Outage notices" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;strokeColor=#545B64;fontColor=#232F3E;fontSize=12;verticalAlign=bottom;exitX=0;exitY=0.5;exitPerimeter=0;entryX=0.25;entryY=0;entryPerimeter=0;" edge="1" parent="1" source="watch" target="tg">
+          <mxGeometry relative="1" as="geometry" x="0.2">
+            <Array as="points">
+              <mxPoint x="190" y="172" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="watch" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size: 11px;&quot;&gt;Watcher&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=13;aspect=fixed;labelBackgroundColor=#FFFFFF;fillColor=#ED7100;strokeColor=#ffffff;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="1">
+          <mxGeometry x="575" y="140" width="64" height="64" as="geometry" />
+        </mxCell>
       </root>
     </mxGraphModel>
   </diagram>

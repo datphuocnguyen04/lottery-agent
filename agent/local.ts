@@ -3,12 +3,11 @@
 import { dirname, join } from "node:path";
 import { RESULTS_OUT_AT } from "../lib/lookup.ts";
 import { addDays, vietnamClock } from "../lib/tickets.ts";
-import { MAX_TRIES, reportFailure } from "./bot.ts";
 import { download } from "./download.ts";
 import { filePeople, fileStore, type FileStore } from "./file-store.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
-import { setMenu } from "./guide.ts";
-import { chatsToCheck, checkEvening, handleUpdate, type Update, type World } from "./people.ts";
+import { tellNews } from "./notices.ts";
+import { checkEvening, fillMenus, handleUpdate, MAX_TRIES, reportFailure, userChats, type Update, type World } from "./people.ts";
 import { telegram, type Telegram } from "./telegram.ts";
 
 const EVENING_TIMES = [RESULTS_OUT_AT, "20:00", "21:30"]; // Vietnam time, the same as in the AWS template
@@ -67,7 +66,7 @@ export function localBot({ bot, world, pause = sleep }: {
         return await handleUpdate(update, world);
       } catch (error) {
         console.error("message failed:", (error as Error).message);
-        await reportFailure(attempt, { send: (text) => world.send(chat, text) });
+        await reportFailure(attempt, update, world);
         if (attempt === MAX_TRIES) return;
         await pause(MINUTE);
       }
@@ -76,7 +75,7 @@ export function localBot({ bot, world, pause = sleep }: {
 
   /** The evening checks that are due, then every message that is waiting. */
   return async function round(): Promise<void> {
-    if (world.ownerChatId) for (const chat of await chatsToCheck(world)) await evening(chat);
+    if (world.ownerChatId) for (const chat of await userChats(world)) await evening(chat);
     const updates = await bot.call<Update[]>("getUpdates", { offset, timeout: 15, allowed_updates: ["message"] });
     for (const update of updates) {
       await answer(update);
@@ -103,15 +102,15 @@ async function main(): Promise<void> {
     ticketsOf: (chat) => fileStore(chat === ownerChatId ? ownerFile : besideIt(`tickets-${chat}.json`)),
     readPhoto: async (fileId) => readPhotoWithGemini(await bot.openFile(fileId), { apiKey, model }),
     send: bot.send,
+    setMenu: bot.setMenu,
     now: () => new Date(),
   };
-  for (const chat of await chatsToCheck(world)) await world.ticketsOf(chat).open(); // stop now if a file is damaged
+  for (const chat of await userChats(world)) await world.ticketsOf(chat).open(); // stop now if a file is damaged
   await checkFree(bot);
   if (ownerChatId) {
-    // The bot works without it, so a problem here must not stop it.
-    await setMenu(bot, ownerChatId).catch((problem: Error) =>
-      console.warn("The Menu button could not be filled. Press Start in the chat with your bot, then start this again.", problem.message),
-    );
+    // The bot works without these, so a problem here must not stop it.
+    await fillMenus(world).catch((problem: Error) => console.warn("The Menu button could not be filled:", problem.message));
+    await tellNews(world);
   }
 
   const round = localBot({ bot, world });

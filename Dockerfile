@@ -1,5 +1,5 @@
 # check:  type check and tests       docker build --target check .
-# bundle: only the built file        docker build --target bundle --output dist .
+# bundle: only the built files       docker build --target bundle --output dist .
 # local:  the bot without AWS         docker compose up --build
 # (last): the agent as AWS runs it   docker build -t lottery-agent .
 FROM node:24-slim AS source
@@ -15,7 +15,7 @@ FROM source AS build
 RUN npm run build
 
 FROM scratch AS bundle
-COPY --from=build /app/dist/index.mjs /
+COPY --from=build /app/dist/*.mjs /
 
 # No packages are needed: Node runs the TypeScript directly.
 FROM node:24-slim AS local
@@ -28,5 +28,5 @@ USER node
 CMD ["node", "agent/local.ts"]
 
 FROM public.ecr.aws/lambda/nodejs:24
-COPY --from=build /app/dist/index.mjs ${LAMBDA_TASK_ROOT}/
+COPY --from=build /app/dist/*.mjs ${LAMBDA_TASK_ROOT}/
 CMD ["index.handler"]
