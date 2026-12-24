@@ -13,7 +13,8 @@ const SITE: Record<Region, { minhNgoc: string; page: string; feed: string }> = {
 };
 const VIETLOTT = "https://raw.githubusercontent.com/vietvudanh/vietlott-data/main/data/";
 const VIETLOTT_TAIL_BYTES = 6000;
-const RESULTS_OUT_AT = "19:30"; // Vietnam time, when the first evening check runs
+/** Vietnam time, when the first evening check runs. The last draws, North and Vietlott, start after 18:00. */
+export const RESULTS_OUT_AT = "19:00";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 

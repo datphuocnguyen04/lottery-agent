@@ -139,7 +139,7 @@ test("Evening: reports before deleting, deletes photo losses, keeps typed losses
   await handleMessage("1", photo, services);
   await handleMessage("2", { text: "yes" }, services);
   await handleMessage("3", { text: "Bến Tre 333333 22/12" }, services);
-  w.now = "2026-12-22T12:30:00Z"; // 19:30 in Vietnam
+  w.now = "2026-12-22T12:00:00Z"; // 19:00 in Vietnam
   w.log.length = 0;
   await eveningCheck({ last: false }, services);
   assert.deepEqual(w.statuses(), ["333333 lost", "776550 won"]);

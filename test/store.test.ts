@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import type { Row, SavedLot, Store } from "../agent/bot.ts";
 import { fileStore } from "../agent/file-store.ts";
 import { dynamoStore } from "../agent/store.ts";
@@ -105,4 +105,17 @@ test("DynamoDB: a ticket saved before quantities existed counts as one", { skip:
   assert.deepEqual(await summary(store), ["111111 waiting-photo ×1"]);
   await store.move(await store.open(), "won", "prize");
   assert.deepEqual([await summary(store), await store.finished(ticket("111111"))], [[], 1]);
+});
+
+test("DynamoDB: every saved ticket states its region", { skip: !client }, async () => {
+  const table = await dynamoTable(client!);
+  const db = DynamoDBDocumentClient.from(client!);
+  const store = dynamoStore(table, db);
+  const north: Ticket = { game: "north", province: "", numbers: "47422", code: "", drawDate: "2026-12-29" };
+  const central: Ticket = { ...ticket("222222"), game: "central", province: "danang" };
+  await store.addTyped("1", [lot("111111", 1), { ...lot("", 1), ticket: central }]);
+  await store.hold([{ ...held("2-0", "", 1), ticket: north }]);
+  const { Items = [] } = await db.send(new ScanCommand({ TableName: table }));
+  const regions = Items.filter((i) => i.numbers).map((i) => `${i.numbers} ${i.region}`).sort();
+  assert.deepEqual(regions, ["111111 XSMN", "222222 XSMT", "47422 XSMB"]);
 });

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
 } from "../lib/results.ts";
-import { parseTicketLine, provinceKey, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
+import { parseTicketLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const TODAY = "2026-12-23";
@@ -227,4 +227,25 @@ test("Quantity: the report multiplies the prize", () => {
   const report = buildReport([{ ticket: t, quantity: 3, outcome: checkTraditional(t, south) }]);
   assert.match(report, /YOU WON on 3 tickets\n\nBến Tre 111161, 22\/12\/2026 \(×3\)/);
   assert.match(report, /: 100,000 VND\nTotal for 3 tickets: 300,000 VND/);
+});
+
+test("The place decides the region, with or without XSMB, XSMT or XSMN", () => {
+  const read = (line: string) => {
+    const r = parseTicketLine(line, TODAY);
+    return "error" in r ? r.error : `${regionCode(r.ticket)} ${r.ticket.province}`.trim();
+  };
+  for (const line of ["XSMB 47422 22/12", "xs mb 47422 22/12", "Xổ số miền Bắc 47422 22/12", "Xổ số kiến thiết miền Bắc 47422 22/12",
+    "XSMB Hà Nội 47422 22/12", "Quảng Ninh 47422 22/12", "Xổ số Bắc Ninh 47422 22/12", "Nam Định 47422 22/12", "XSMB 47422 mã 8 22/12 x2"]) {
+    assert.equal(read(line), "XSMB", line);
+  }
+  for (const line of ["Đà Nẵng 123456 23/12", "XSMT Đà Nẵng 123456 23/12", "Đà Nẵng XSMT 123456 23/12",
+    "Xổ số miền Trung Đà Nẵng 123456 23/12", "XSMN Đà Nẵng 123456 23/12"]) {
+    assert.equal(read(line), "XSMT danang", line);
+  }
+  assert.equal(read("XSMN Bến Tre 776550 22/12"), "XSMN bentre");
+  assert.equal(read("Quảng Nam 123456 22/12"), "XSMT quangnam");
+  assert.equal(read("Mega 8 13 16 33 36 43 20/12"), "Vietlott");
+  assert.match(read("XSMT 123456 23/12"), /XSMT has several draws a day, please add the province/);
+  assert.match(read("XSMB Atlantis 47422 22/12"), /don't know that province/);
+  assert.match(read("XSMB 123456 22/12"), /5 digits/);
 });
