@@ -76,6 +76,11 @@ Invoke the Lambda function directly to test it without messaging anybody:
 - `{"setup":"menu"}`: fills Telegram's Menu button, then answers like `status`. Every deploy does this.
 - `{"setup":"connect"}`: points the Telegram bot at this stack and fills the Menu button. A bot has only one receiver, so this takes it away from any other one.
 
+## Undoing a change
+
+- **Code:** revert the merge in a new pull request. Its merge deploys the earlier version. Undo the newest merge first, because an older one can conflict with the merges after it.
+- **Tickets:** a revert doesn't bring back rows that were changed or deleted. The table can be restored to any second of the last 35 days, but only into a new table. Copy the missing rows from there into the live table, which belongs to the stack, then delete the new one.
+
 ## Diagrams
 
 The README shows the PNGs in `docs/`. The `.drawio` files are the source; after changing one, export its PNG and SVG again.
