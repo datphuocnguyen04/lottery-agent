@@ -11,3 +11,9 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+    # Stay on the Node version that AWS runs (Runtime in infra/template.yaml). Change them together.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: lambda/nodejs
+        update-types: [version-update:semver-major]
