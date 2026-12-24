@@ -142,6 +142,11 @@ export const HELP = [
   "XSMB 47422 mã 8 22/12",
   "Mega 8 13 16 33 36 43 20/12",
   "Power 5 18 19 21 44 45 22/12",
+  "",
+  "Or several in one line, with commas:",
+  "Bến Tre 776550 22/12, Đà Nẵng 123456 23/12",
+  "Bến Tre 776550, 776551, 776552 22/12",
+  "",
   "No date means today. For several identical tickets, add x2, x3...",
 ].join("\n");
 
@@ -162,18 +167,64 @@ export function combine(lots: Lot[]): Lot[] {
 
 type Parsed = Lot | { error: string };
 
+const VIETLOTT_NAME = /\b(mega|power)\b\s*(?:6\s*\/\s*[45]5\b|6[45]5\b)?/;
+const QUANTITY = /\s[x×]\s*(\d{1,3})(?=\s)/;
+const DATES = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g;
+const SERIAL_CODE = /\b(?:ma|ky hieu|kh)\s*:?\s*(\d{1,2})\s*[a-z]{0,2}(?=\s)/;
+const FILLERS = /\b(?:ve|so|dai|tinh|xs|ngay)\b/g;
+/** A comma starts the next ticket, except before "x2" or "mã 8" and between the small numbers of Mega and Power. */
+const NEXT_TICKET = /,(?!\s*(?:(?:x|×|mã|ma|ký hiệu|ky hieu|kh)\s*:?\s*\d|\d{1,2}(?![\d/])))/i;
+
+/** Text as the patterns expect it. Inside one ticket, a comma means no more than a space. */
+const spaced = (text: string) => ` ${plain(text).replace(/,/g, " ").trim()} `;
+
+/** One part of a line, not checked yet. place can also be a game, such as "mega". */
+type Part = { text: string; place: string; date: string; hasNumber: boolean };
+
+function takeApart(text: string): Part {
+  const line = spaced(text).replace(VIETLOTT_NAME, " $1 ");
+  const rest = line.replace(DATES, " ");
+  const words = rest.replace(QUANTITY, " ").replace(SERIAL_CODE, " ").replace(FILLERS, " ");
+  return { text, place: words.replace(/[^a-z]+/g, " ").trim(), date: line.match(DATES)?.[0] ?? "", hasNumber: /\d/.test(rest) };
+}
+
+/**
+ * The tickets in one typed line: one, or several with commas between them. If the line names only one place, it counts
+ * for all of them, and so does a single date at the end. Anything less clear is an error: a wrong guess would mean a wrong result.
+ */
+export function parseTypedLine(line: string, today: string): { text: string; parsed: Parsed }[] {
+  const whole = { text: line, parsed: parseTicketLine(line, today) };
+  const parts = line.normalize("NFC").split(NEXT_TICKET).map((text) => text.trim()).filter(Boolean).map(takeApart);
+  if ("ticket" in whole.parsed || parts.filter((part) => part.hasNumber).length < 2) return [whole];
+
+  const places = parts.map((part) => part.place).filter(Boolean);
+  const dates = parts.map((part) => part.date).filter(Boolean);
+  const dateAtEnd = parts[parts.length - 1].date;
+  const linePlace = places.every((place) => place === places[0]) ? (places[0] ?? "") : "";
+  const lineDate = dates.every((date) => date === dateAtEnd) ? dateAtEnd : null; // null: unclear for tickets without one
+
+  const parse = ({ text, place, date }: Part): Parsed => {
+    if (!date && lineDate === null) return { error: "please add the date, or write one date at the end of the line" };
+    return parseTicketLine(`${place ? "" : linePlace} ${text} ${date ? "" : lineDate}`, today);
+  };
+  // In "Bến Tre, 776550, 776551, 22/12" the first and the last part are no tickets, they only name what all share.
+  const isShared = (part: Part) => !part.hasNumber && ["", linePlace].includes(part.place) && ["", lineDate].includes(part.date);
+  return parts.filter((part) => !isShared(part)).map((part) => ({ text: part.text, parsed: parse(part) }));
+}
+
+/** Reads exactly one ticket. Photos come through here too. */
 export function parseTicketLine(line: string, today: string): Parsed {
-  let rest = " " + plain(line).trim() + " ";
+  let rest = spaced(line);
 
   // Remove the game's own "6/45" before looking for dates.
   let vietlott: VietlottGame | null = null;
-  rest = rest.replace(/\b(mega|power)\b\s*(?:6\s*\/\s*[45]5\b|6[45]5\b)?/, (_all, game) => {
+  rest = rest.replace(VIETLOTT_NAME, (_all, game) => {
     vietlott = game;
     return " ";
   });
 
   let quantity = 1;
-  rest = rest.replace(/\s[x×]\s*(\d{1,3})(?=\s)/, (_all, count) => {
+  rest = rest.replace(QUANTITY, (_all, count) => {
     quantity = Number(count);
     return " ";
   });
@@ -190,7 +241,7 @@ type Dated = { drawDate: string; rest: string };
 type ParsedTicket = { ticket: Ticket } | { error: string };
 
 function takeDate(line: string, today: string): Dated | { error: string } {
-  const dates = [...line.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g)];
+  const dates = [...line.matchAll(DATES)];
   if (dates.length > 1) return { error: "I found more than one date" };
   let drawDate = today;
   let rest = line;
@@ -221,13 +272,13 @@ function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): Par
 
 function parseTraditionalTicket({ drawDate, rest }: Dated): ParsedTicket {
   let code = "";
-  const withoutCode = rest.replace(/\b(?:ma|ky hieu|kh)\s*:?\s*(\d{1,2})\s*[a-z]{0,2}(?=\s)/, (_all, c) => {
+  const withoutCode = rest.replace(SERIAL_CODE, (_all, c) => {
     code = String(Number(c));
     return " ";
   });
 
   const digits = withoutCode.match(/\d+/g) ?? [];
-  const name = withoutCode.replace(/[\d]+/g, " ").replace(/\b(?:ve|so|dai|tinh|xs|ngay)\b/g, " ");
+  const name = withoutCode.replace(/[\d]+/g, " ").replace(FILLERS, " ");
   if (digits.length !== 1) {
     return { error: digits.length === 0 ? "I found no ticket number" : "I found more than one number" };
   }

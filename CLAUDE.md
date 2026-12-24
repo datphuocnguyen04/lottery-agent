@@ -79,7 +79,7 @@ Invoke the Lambda function directly to test it without messaging anybody:
 ## Undoing a change
 
 - **Code:** revert the merge in a new pull request. Its merge deploys the earlier version. Undo the newest merge first, because an older one can conflict with the merges after it.
-- **Tickets:** a revert doesn't bring back rows that were changed or deleted. The table can be restored to any second of the last 35 days, but only into a new table. Copy the missing rows from there into the live table, which belongs to the stack, then delete the new one.
+- **Tickets:** a revert doesn't bring back rows that were changed or deleted. The table can be restored to any second of the last 35 days, but only into a new table. The owner has to start that, in the DynamoDB console or with `aws dynamodb restore-table-to-point-in-time`, because AWS refuses the sign-in of the AWS MCP tools for it. Copy the missing rows from there into the live table, which belongs to the stack, then delete the new one.
 
 ## Diagrams
 

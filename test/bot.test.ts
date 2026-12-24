@@ -134,6 +134,17 @@ test("Typed tickets are all kept with their result; unreadable text gets help", 
   assert.match(w.sent[1], /one ticket per line/);
 });
 
+test("Typed tickets with commas: each one counts by itself, also for the limit of 50", async () => {
+  const { w, services } = world();
+  await handleMessage("1", { text: "Bến Tre 776550, 111111, 22222, 111111 22/12" }, services);
+  assert.deepEqual(w.statuses(), ["111111 lost ×2", "776550 won"]);
+  assert.match(w.sent[0], /Not saved:\n• 22222: a Bến Tre ticket has 6 digits/);
+  const numbers = Array.from({ length: 52 }, (_, i) => String(200000 + i));
+  await handleMessage("2", { text: `Bến Tre ${numbers.join(", ")} 29/12` }, services);
+  assert.equal(w.rows().filter((r) => r.status === "waiting").length, 50);
+  assert.match(w.sent[1], /Only the first 50 tickets were read/);
+});
+
 test("Evening: reports before deleting, deletes photo losses, keeps typed losses", async () => {
   const { w, services } = world([WIN, LOSS], "2026-12-22T03:00:00Z");
   await handleMessage("1", photo, services);
