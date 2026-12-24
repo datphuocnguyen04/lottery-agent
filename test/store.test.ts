@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import type { Row, SavedLot, Store } from "../agent/bot.ts";
-import { fileStore } from "../agent/file-store.ts";
-import { dynamoStore } from "../agent/store.ts";
+import { filePeople, fileStore } from "../agent/file-store.ts";
+import type { People, Person } from "../agent/people.ts";
+import { dynamoPeople, dynamoStore } from "../agent/store.ts";
 import type { Ticket } from "../lib/tickets.ts";
 
 const ticket = (numbers: string): Ticket => ({ game: "south", province: "bentre", numbers, code: "", drawDate: "2026-12-29" });
@@ -37,14 +38,25 @@ async function dynamoTable(db: DynamoDBClient): Promise<string> {
   return TableName;
 }
 
-const stores: Record<string, () => Promise<Store>> = {
-  "File store": async () => fileStore(join(folder, `${++made}.json`)),
-  ...(client ? { DynamoDB: async () => dynamoStore(await dynamoTable(client), DynamoDBDocumentClient.from(client)) } : {}),
+type Places = { ticketsOf(guest?: string): Store; people: People };
+const stores: Record<string, () => Promise<Places>> = {
+  "File store": async () => {
+    const path = join(folder, String(++made));
+    return { ticketsOf: (guest) => fileStore(`${path}-${guest}.json`), people: filePeople(`${path}.json`) };
+  },
+  ...(client
+    ? {
+        DynamoDB: async () => {
+          const [table, db] = [await dynamoTable(client), DynamoDBDocumentClient.from(client)];
+          return { ticketsOf: (guest) => dynamoStore(table, db, guest), people: dynamoPeople(table, db) };
+        },
+      }
+    : {}),
 };
 
 for (const [name, create] of Object.entries(stores)) {
   test(`${name}: a typed message is added once, another message adds to it`, async () => {
-    const store = await create();
+    const store = (await create()).ticketsOf();
     await store.addTyped("1", [lot("111111", 2), lot("222222", 1, "won")]);
     await store.addTyped("1", [lot("111111", 2), lot("222222", 1, "won")]);
     assert.deepEqual(await summary(store), ["111111 waiting ×2"]);
@@ -55,7 +67,7 @@ for (const [name, create] of Object.entries(stores)) {
   });
 
   test(`${name}: held rows move into one saved ticket, only once`, async () => {
-    const store = await create();
+    const store = (await create()).ticketsOf();
     const rows = [held("1-0", "111111", 2), held("2-0", "111111", 1)];
     await store.hold(rows);
     await store.hold(rows); // the same photo message again
@@ -68,7 +80,7 @@ for (const [name, create] of Object.entries(stores)) {
   });
 
   test(`${name}: a typed ticket stays typed when a photo adds to it, and the other way round`, async () => {
-    const store = await create();
+    const store = (await create()).ticketsOf();
     await store.addTyped("1", [lot("111111", 1)]);
     await store.hold([held("2-0", "111111", 1), held("2-1", "222222", 1)]);
     for (const row of (await store.open()).filter((r) => r.status === "confirm")) await store.move([row], "waiting-photo", "");
@@ -77,7 +89,7 @@ for (const [name, create] of Object.entries(stores)) {
   });
 
   test(`${name}: a row that changed since it was read is neither moved nor removed`, async () => {
-    const store = await create();
+    const store = (await create()).ticketsOf();
     await store.addTyped("1", [lot("111111", 1)]);
     const [before] = await store.open();
     await store.addTyped("2", [lot("111111", 1)]);
@@ -89,11 +101,46 @@ for (const [name, create] of Object.entries(stores)) {
   });
 
   test(`${name}: 50 different tickets fit in one message, and photo reads are kept`, async () => {
-    const store = await create();
+    const store = (await create()).ticketsOf();
     await store.addTyped("1", Array.from({ length: 50 }, (_, i) => lot(String(100000 + i), 1)));
     assert.equal((await store.open()).length, 50);
     await store.keepPhotoRead("p", [{ game: "north" }]);
     assert.deepEqual([await store.photoRead("p"), await store.photoRead("other")], [[{ game: "north" }], null]);
+  });
+
+  test(`${name}: two people with the same ticket and the same message number do not touch each other's`, async () => {
+    const { ticketsOf } = await create();
+    const [owner, guest] = [ticketsOf(), ticketsOf("22")];
+    for (const store of [owner, guest]) {
+      await store.addTyped("1", [lot("111111", 1), lot("222222", 1, "won")]);
+      await store.hold([held("2-0", "333333", 1)]);
+    }
+    await owner.keepPhotoRead("p", []);
+    await owner.addTyped("3", [lot("111111", 4)]);
+    for (const row of (await guest.open()).filter((r) => r.status === "confirm")) await guest.remove(row);
+    assert.deepEqual(await summary(owner), ["111111 waiting ×5", "333333 confirm ×1"]);
+    assert.deepEqual(await summary(guest), ["111111 waiting ×1"]);
+    assert.deepEqual([await owner.finished(ticket("222222")), await guest.finished(ticket("222222"))], [1, 1]);
+    assert.equal(await guest.photoRead("p"), null);
+  });
+
+  test(`${name}: photos are counted up to the limit, a repeated message once, and every day anew`, async () => {
+    const store = (await create()).ticketsOf("22");
+    const count = (id: string, day = "2026-12-24") => store.countPhoto(id, { day, limit: 2 });
+    assert.deepEqual([await count("a"), await count("a"), await count("b"), await count("c")], [true, true, true, false]);
+    assert.equal(await count("b"), true); // a retry of a photo that was counted already
+    assert.equal(await count("c", "2026-12-25"), true);
+  });
+
+  test(`${name}: people are added once, and only someone who has asked can be allowed or blocked`, async () => {
+    const { people } = await create();
+    const lan: Person = { chat: "22", name: "Lan", access: "waiting" };
+    assert.deepEqual([await people.find("22"), await people.list(), await people.decide("22", "allowed")], [null, [], null]);
+    assert.deepEqual(await people.list(), []); // deciding about a stranger must not add them
+    await people.add(lan);
+    assert.deepEqual(await people.decide("22", "blocked"), { ...lan, access: "blocked" });
+    await people.add(lan); // the first message, delivered again
+    assert.deepEqual([await people.find("22"), await people.list()], [{ ...lan, access: "blocked" }, [{ ...lan, access: "blocked" }]]);
   });
 }
 
@@ -118,4 +165,12 @@ test("DynamoDB: every saved ticket states its region", { skip: !client }, async 
   const { Items = [] } = await db.send(new ScanCommand({ TableName: table }));
   const regions = Items.filter((i) => i.numbers).map((i) => `${i.numbers} ${i.region}`).sort();
   assert.deepEqual(regions, ["111111 XSMN", "222222 XSMT", "47422 XSMB"]);
+});
+
+test("DynamoDB: the owner's tickets keep the keys they always had", { skip: !client }, async () => {
+  const table = await dynamoTable(client!);
+  const db = DynamoDBDocumentClient.from(client!);
+  for (const guest of [undefined, "22"]) await dynamoStore(table, db, guest).addTyped("1", [lot("111111", 1), lot("222222", 1, "lost")]);
+  const { Items = [] } = await db.send(new ScanCommand({ TableName: table }));
+  assert.deepEqual(Items.map((i) => i.group).sort(), ["22#done", "22#open", "22#typed", "done", "open", "typed"]);
 });

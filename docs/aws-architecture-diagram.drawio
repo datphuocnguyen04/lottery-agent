@@ -71,7 +71,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="user" value="Ticket owner" style="sketch=0;outlineConnect=0;fontColor=#232F3E;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=13;aspect=fixed;labelBackgroundColor=#FFFFFF;gradientColor=none;fillColor=#232F3E;strokeColor=none;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+        <mxCell id="user" value="Ticket owners" style="sketch=0;outlineConnect=0;fontColor=#232F3E;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=13;aspect=fixed;labelBackgroundColor=#FFFFFF;gradientColor=none;fillColor=#232F3E;strokeColor=none;shape=mxgraph.aws4.user;" vertex="1" parent="1">
           <mxGeometry x="30" y="322" width="56" height="56" as="geometry" />
         </mxCell>
         <mxCell id="tg" value="Telegram bot" style="rounded=1;whiteSpace=wrap;html=1;fontSize=14;fillColor=#F2F4F7;strokeColor=#879196;fontColor=#232F3E;" vertex="1" parent="1">

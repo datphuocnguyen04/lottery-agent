@@ -1,18 +1,24 @@
-// Tickets in DynamoDB. Open and finished tickets live under two keys, so finding the open ones stays
-// cheap however many finished tickets there are, and always sees the newest changes.
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+// Tickets and people in one DynamoDB table. The first part of every key is the group.
+//   Tickets of the owner: open, done, typed, photo. Of anyone else the same, with their chat ID in front: 123#open.
+//   Everyone who has asked to use the bot: people.
+// Open and finished tickets live under two keys, so finding the open ones stays cheap however many finished
+// tickets there are, and always sees the newest changes.
+import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
-  DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand,
+  DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
 import type { PhotoItem } from "../lib/photos.ts";
 import { regionCode, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
+import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86400;
-const groupOf = (status: Status) => (isOpen(status) ? "open" : "done");
+const PEOPLE = "people";
+const statusGroup = (status: Status) => (isOpen(status) ? "open" : "done");
 const tomorrow = () => Math.floor(Date.now() / 1000) + ONE_DAY; // DynamoDB then deletes the item by itself
+const timestamp = () => new Date().toISOString();
 const fieldsOf = ({ status, ticket, result }: SavedLot) => ({
-  status, region: regionCode(ticket), ...ticket, result, changedAt: new Date().toISOString(),
+  status, region: regionCode(ticket), ...ticket, result, changedAt: timestamp(),
 });
 
 /** The row as it was read. Tickets saved before quantities existed have none and count as one. */
@@ -22,7 +28,45 @@ const unchanged = ({ quantity }: Row) => ({
   ExpressionAttributeValues: { ":read": quantity, ":one": 1 },
 });
 
-export function dynamoStore(table: string, db = DynamoDBDocumentClient.from(new DynamoDBClient({}))): Store {
+/** The result of a write, or null if its condition did not hold. */
+async function ifConditionHolds<T>(write: Promise<T>): Promise<T | null> {
+  try {
+    return await write;
+  } catch (error) {
+    if (error instanceof ConditionalCheckFailedException) return null;
+    throw error;
+  }
+}
+
+type Item = Record<string, any>;
+
+async function itemsIn(group: string, table: string, db: DynamoDBDocumentClient): Promise<Item[]> {
+  const items: Item[] = [];
+  let start: Item | undefined;
+  do {
+    const page = await db.send(
+      new QueryCommand({
+        TableName: table,
+        KeyConditionExpression: "#g = :group",
+        ExpressionAttributeNames: { "#g": "group" },
+        ExpressionAttributeValues: { ":group": group },
+        ConsistentRead: true,
+        ExclusiveStartKey: start,
+      }),
+    );
+    items.push(...(page.Items ?? []));
+    start = page.LastEvaluatedKey;
+  } while (start);
+  return items;
+}
+
+/**
+ * The tickets of one person. guest is the chat ID Telegram gives with each message, never something a person
+ * typed, so nobody can name another person's tickets. The owner's have no ID in front: they were there first.
+ */
+export function dynamoStore(table: string, db: DynamoDBDocumentClient, guest?: string): Store {
+  const own = (group: string) => (guest ? `${guest}#${group}` : group);
+  const groupOf = (status: Status) => own(statusGroup(status));
   const deletion = (row: Row) => ({ TableName: table, Key: { group: groupOf(row.status), id: row.id }, ...unchanged(row) });
 
   /** Creates the saved ticket or adds to its quantity. */
@@ -43,31 +87,13 @@ export function dynamoStore(table: string, db = DynamoDBDocumentClient.from(new 
 
   return {
     async open() {
-      const rows: Row[] = [];
-      let start: Record<string, unknown> | undefined;
-      do {
-        const page = await db.send(
-          new QueryCommand({
-            TableName: table,
-            KeyConditionExpression: "#g = :open",
-            ExpressionAttributeNames: { "#g": "group" },
-            ExpressionAttributeValues: { ":open": "open" },
-            ConsistentRead: true,
-            ExclusiveStartKey: start,
-          }),
-        );
-        for (const i of page.Items ?? []) {
-          rows.push({
-            id: i.id, status: i.status, result: i.result, quantity: i.quantity ?? 1,
-            ticket: { game: i.game, province: i.province, numbers: i.numbers, code: i.code, drawDate: i.drawDate },
-          });
-        }
-        start = page.LastEvaluatedKey;
-      } while (start);
-      return rows;
+      return (await itemsIn(own("open"), table, db)).map((i) => ({
+        id: i.id, status: i.status, result: i.result, quantity: i.quantity ?? 1,
+        ticket: { game: i.game, province: i.province, numbers: i.numbers, code: i.code, drawDate: i.drawDate },
+      }));
     },
     async finished(ticket) {
-      const found = await db.send(new GetCommand({ TableName: table, Key: { group: "done", id: ticketId(ticket) }, ConsistentRead: true }));
+      const found = await db.send(new GetCommand({ TableName: table, Key: { group: own("done"), id: ticketId(ticket) }, ConsistentRead: true }));
       return found.Item?.quantity ?? 0;
     },
     async hold(rows) {
@@ -75,7 +101,7 @@ export function dynamoStore(table: string, db = DynamoDBDocumentClient.from(new 
       await db.send(new TransactWriteCommand({ TransactItems: items.map((Item) => ({ Put: { TableName: table, Item } })) }));
     },
     async addTyped(messageId, lots) {
-      const once = { TableName: table, Item: { group: "typed", id: messageId, expiresAt: tomorrow() }, ConditionExpression: "attribute_not_exists(id)" };
+      const once = { TableName: table, Item: { group: own("typed"), id: messageId, expiresAt: tomorrow() }, ConditionExpression: "attribute_not_exists(id)" };
       try {
         await db.send(new TransactWriteCommand({ TransactItems: [{ Put: once }, ...lots.map(addition)] }));
       } catch (error) {
@@ -92,11 +118,61 @@ export function dynamoStore(table: string, db = DynamoDBDocumentClient.from(new 
       await db.send(new DeleteCommand(deletion(row)));
     },
     async photoRead(id) {
-      const found = await db.send(new GetCommand({ TableName: table, Key: { group: "photo", id } }));
+      const found = await db.send(new GetCommand({ TableName: table, Key: { group: own("photo"), id } }));
       return (found.Item?.items as PhotoItem[] | undefined) ?? null;
     },
     async keepPhotoRead(id, items) {
-      await db.send(new PutCommand({ TableName: table, Item: { group: "photo", id, items, expiresAt: tomorrow() } }));
+      await db.send(new PutCommand({ TableName: table, Item: { group: own("photo"), id, items, expiresAt: tomorrow() } }));
+    },
+    async countPhoto(id, { day, limit }) {
+      // A set of message IDs instead of a number: the same message can come twice, but is in the set only once.
+      const counted = await ifConditionHolds(
+        db.send(
+          new UpdateCommand({
+            TableName: table,
+            Key: { group: own("photo-days"), id: day },
+            UpdateExpression: "ADD #photos :photo SET #expiresAt = :tomorrow",
+            ConditionExpression: "attribute_not_exists(#photos) OR size(#photos) < :limit OR contains(#photos, :id)",
+            ExpressionAttributeNames: { "#photos": "photos", "#expiresAt": "expiresAt" },
+            ExpressionAttributeValues: { ":photo": new Set([id]), ":id": id, ":limit": limit, ":tomorrow": tomorrow() },
+          }),
+        ),
+      );
+      return counted !== null;
+    },
+  };
+}
+
+export function dynamoPeople(table: string, db: DynamoDBDocumentClient): People {
+  const personIn = ({ id, name, access }: Item): Person => ({ chat: id, name, access });
+
+  return {
+    async find(chat) {
+      const found = await db.send(new GetCommand({ TableName: table, Key: { group: PEOPLE, id: chat }, ConsistentRead: true }));
+      return found.Item ? personIn(found.Item) : null;
+    },
+    async list() {
+      return (await itemsIn(PEOPLE, table, db)).map(personIn);
+    },
+    async add({ chat, name, access }) {
+      const Item = { group: PEOPLE, id: chat, name, access, changedAt: timestamp() };
+      await ifConditionHolds(db.send(new PutCommand({ TableName: table, Item, ConditionExpression: "attribute_not_exists(id)" })));
+    },
+    async decide(chat, access) {
+      const changed = await ifConditionHolds(
+        db.send(
+          new UpdateCommand({
+            TableName: table,
+            Key: { group: PEOPLE, id: chat },
+            UpdateExpression: "SET #access = :access, #changedAt = :now",
+            ConditionExpression: "attribute_exists(id)",
+            ExpressionAttributeNames: { "#access": "access", "#changedAt": "changedAt" },
+            ExpressionAttributeValues: { ":access": access, ":now": timestamp() },
+            ReturnValues: "ALL_NEW",
+          }),
+        ),
+      );
+      return changed?.Attributes ? personIn(changed.Attributes) : null;
     },
   };
 }

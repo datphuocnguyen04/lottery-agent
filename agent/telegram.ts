@@ -4,6 +4,9 @@ const MAX_TEXT = 4000; // Telegram allows 4096
 
 export type Telegram = ReturnType<typeof telegram>;
 
+/** The person has blocked the bot or deleted their Telegram account, so trying again does not help. */
+export class UnreachableError extends Error {}
+
 /** Splits at line breaks, so a long list never loses its end. */
 export function splitText(text: string, max = MAX_TEXT): string[] {
   const parts: string[] = [];
@@ -32,6 +35,7 @@ export function telegram(token: string, request: typeof fetch = fetch, pause = (
       let problem: string;
       let wait = attempt * 1000;
       let retry = true;
+      let unreachable = false;
       try {
         const response = await fetchSafely(method, `https://api.telegram.org/bot${token}/${method}`, {
           method: "POST",
@@ -44,10 +48,12 @@ export function telegram(token: string, request: typeof fetch = fetch, pause = (
         if (answer.ok) return answer.result as T;
         problem = `Telegram ${method}: ${response.status} ${answer.description ?? ""}`;
         retry = response.status === 429 || response.status >= 500;
+        unreachable = response.status === 403;
         if (answer.parameters?.retry_after) wait = Math.min(answer.parameters.retry_after, 10) * 1000;
       } catch (error) {
         problem = (error as Error).message;
       }
+      if (unreachable) throw new UnreachableError(problem);
       if (!retry || attempt === 3) throw new Error(problem);
       await pause(wait);
     }

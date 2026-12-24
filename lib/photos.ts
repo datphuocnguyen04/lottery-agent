@@ -90,7 +90,7 @@ export function confirmMessage(held: HeldAgain[]): string {
   ].join("\n\n");
 }
 
-/** Added to the evening report: unconfirmed tickets are not checked, so the owner must hear about them. */
+/** Added to the evening report: unconfirmed tickets are not checked, so people must hear about them. */
 export function reminder(held: HeldAgain[]): string {
   return ['⚠️ Not saved, still waiting for your "yes" or "no":', ...heldLists(held, "⏳ Not checked:")].join("\n\n");
 }
