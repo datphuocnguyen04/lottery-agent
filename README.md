@@ -6,6 +6,7 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 
 - **Photos:** Google Gemini reads every ticket in the picture. Finished draws are checked at once.
 - **Typed tickets:** one per line, such as `Bến Tre 776550 22/12` or `Mega 8 13 16 33 36 43 20/12`.
+- **Quantities:** identical tickets are saved once, with a quantity. In a photo they are counted; when typing, add `x2`. Sending more later adds to the total.
 - **Evening check:** tickets waiting for a draw are checked at 19:30, 20:30 and 21:30, Vietnam time.
 - **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
 

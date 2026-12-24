@@ -1,8 +1,11 @@
 // Whole conversations with fake services and the saved result pages. Run: node --test test/*.test.ts
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eveningCheck, handleMessage, type Row, type Services } from "../agent/bot.ts";
+import { fileStore } from "../agent/file-store.ts";
 import type { PhotoItem } from "../lib/photos.ts";
 
 const page = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
@@ -17,25 +20,27 @@ const WIN = item("776550", "22/12/2026");
 const LOSS = item("111111", "22/12/2026");
 const FUTURE = item("222222", "29/12/2026");
 
+const folder = mkdtempSync(join(tmpdir(), "lottery-"));
+after(() => rmSync(folder, { recursive: true, force: true }));
+let worlds = 0;
+
 function world(items: PhotoItem[] = [], nowUtc = "2026-12-23T03:00:00Z") {
-  const rows = new Map<string, Row>();
-  const reads = new Map<string, PhotoItem[]>();
+  const path = join(folder, `${++worlds}.json`);
+  const store = fileStore(path);
+  const rows = () => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")).rows as Row[]) : []);
   const w = {
-    rows, sent: [] as string[], log: [] as string[], aiCalls: 0, now: nowUtc, sitesUp: true, failUpdates: false, failSend: false,
-    statuses: () => [...rows.values()].map((r) => `${r.ticket.numbers} ${r.status}`).sort(),
+    sent: [] as string[], log: [] as string[], aiCalls: 0, now: nowUtc, sitesUp: true, failMoves: false, failSend: false, rows, store,
+    statuses: () => rows().map((r) => `${r.ticket.numbers} ${r.status}${r.quantity > 1 ? ` ×${r.quantity}` : ""}`).sort(),
   };
   const services: Services = {
     store: {
-      open: async () => [...rows.values()].filter((r) => ["confirm", "waiting", "waiting-photo"].includes(r.status)),
-      add: async (more) => more.forEach((r) => rows.set(r.id, r)),
-      update: async (row, status, result) => {
-        if (w.failUpdates) throw new Error("database busy");
-        w.log.push("update");
-        rows.set(row.id, { ...row, status, result });
+      ...store,
+      move: async (from, status, result) => {
+        if (w.failMoves) throw new Error("database busy");
+        w.log.push("move");
+        await store.move(from, status, result);
       },
-      remove: async (row) => { w.log.push("remove"); rows.delete(row.id); },
-      photoRead: async (id) => reads.get(id) ?? null,
-      keepPhotoRead: async (id, found) => void reads.set(id, found),
+      remove: async (row) => (w.log.push("remove"), store.remove(row)),
     },
     readPhoto: async () => (w.aiCalls++, items),
     send: async (text) => {
@@ -83,7 +88,7 @@ test("The same photo message delivered twice is read and saved once", async () =
   w.failSend = false;
   await handleMessage("1", photo, services);
   assert.equal(w.aiCalls, 1);
-  assert.equal(w.rows.size, 1);
+  assert.equal(w.rows().length, 1);
 });
 
 test("Result sites down: held as open, never called lost", async () => {
@@ -97,7 +102,7 @@ test("Result sites down: held as open, never called lost", async () => {
 test("Yes with a database problem: says so and keeps the ticket for another yes", async () => {
   const { w, services } = world([WIN]);
   await handleMessage("1", photo, services);
-  w.failUpdates = true;
+  w.failMoves = true;
   await handleMessage("2", { text: "yes" }, services);
   assert.match(w.sent[1], /reply "yes" again/);
   assert.doesNotMatch(w.sent[1], /Win saved/);
@@ -114,9 +119,9 @@ test("Pictures sent as a file work, other files are refused", async () => {
 });
 
 test("More than 50 tickets: the owner is told", async () => {
-  const { w, services } = world(Array.from({ length: 52 }, () => FUTURE));
+  const { w, services } = world(Array.from({ length: 52 }, (_, i) => item(String(200000 + i), "29/12/2026")));
   await handleMessage("1", photo, services);
-  assert.equal(w.rows.size, 50);
+  assert.equal(w.rows().length, 50);
   assert.match(w.sent[0], /only 50 of 52/);
 });
 
@@ -136,11 +141,11 @@ test("Evening: reports before deleting, deletes photo losses, keeps typed losses
   await handleMessage("3", { text: "Bến Tre 333333 22/12" }, services);
   w.now = "2026-12-22T12:30:00Z"; // 19:30 in Vietnam
   w.log.length = 0;
-  await eveningCheck(false, services);
+  await eveningCheck({ last: false }, services);
   assert.deepEqual(w.statuses(), ["333333 lost", "776550 won"]);
   assert.equal(w.log[0], "send");
   assert.equal(w.sent.length, 4);
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.equal(w.sent.length, 4); // nothing left to report
 });
 
@@ -149,9 +154,9 @@ test("Evening with late results: quiet until the last run, ticket stays open", a
   await handleMessage("1", { text: "Bến Tre 333333 22/12" }, services);
   w.now = "2026-12-22T12:30:00Z";
   w.sitesUp = false;
-  await eveningCheck(false, services);
+  await eveningCheck({ last: false }, services);
   assert.equal(w.sent.length, 1);
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.match(w.sent[1], /No result yet/);
   assert.deepEqual(w.statuses(), ["333333 waiting"]);
 });
@@ -160,6 +165,61 @@ test("Evening: unanswered photo tickets are mentioned on the last run", async ()
   const { w, services } = world([LOSS], "2026-12-22T03:00:00Z");
   await handleMessage("1", photo, services);
   w.now = "2026-12-22T14:30:00Z";
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.match(w.sent[1], /still waiting for your "yes" or "no"/);
+});
+
+test("Identical tickets in one photo become one row, and a later photo adds to it", async () => {
+  const { w, services } = world([FUTURE, FUTURE]);
+  await handleMessage("1", photo, services);
+  assert.deepEqual(w.statuses(), ["222222 confirm ×2"]);
+  assert.match(w.sent[0], /222222, 29\/12\/2026 \(×2\)/);
+  await handleMessage("2", { text: "yes" }, services);
+  await handleMessage("3", photo, services);
+  assert.match(w.sent[2], /×2 more, ×4 in total/);
+  await handleMessage("4", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting-photo ×4"]);
+});
+
+test("A second photo by mistake: no drops it and keeps the saved quantity", async () => {
+  const { w, services } = world([FUTURE]);
+  await handleMessage("1", photo, services);
+  await handleMessage("2", { text: "yes" }, services);
+  await handleMessage("3", photo, services);
+  await handleMessage("4", { text: "no" }, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting-photo"]);
+});
+
+test("Two photos of one ticket before a single yes are added up", async () => {
+  const { w, services } = world([FUTURE]);
+  await handleMessage("1", photo, services);
+  await handleMessage("2", photo, services);
+  assert.match(w.sent[1], /\(×2\)/);
+  await handleMessage("3", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting-photo ×2"]);
+});
+
+test("Typed tickets are added up, but a message delivered twice counts once", async () => {
+  const { w, services } = world();
+  const message = { text: "Bến Tre 222222 29/12 x2\nBến Tre 222222 29/12" };
+  w.failSend = true;
+  await assert.rejects(handleMessage("1", message, services));
+  w.failSend = false;
+  await handleMessage("1", message, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting ×3"]);
+  assert.doesNotMatch(w.sent[0], /had these before/);
+  await handleMessage("2", { text: "Bến Tre 222222 29/12" }, services);
+  assert.match(w.sent[1], /had these before[^\n]*\n• Bến Tre 222222, 29\/12\/2026 \(×4\)/);
+});
+
+test("Evening: the quantity stays with the win, and a ticket that was also typed is kept when it loses", async () => {
+  const { w, services } = world([WIN, WIN, LOSS], "2026-12-22T03:00:00Z");
+  await handleMessage("1", { text: "Bến Tre 111111 22/12" }, services);
+  await handleMessage("2", photo, services);
+  await handleMessage("3", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["111111 waiting ×2", "776550 waiting-photo ×2"]);
+  w.now = "2026-12-22T12:30:00Z";
+  await eveningCheck({ last: false }, services);
+  assert.deepEqual(w.statuses(), ["111111 lost ×2", "776550 won ×2"]);
+  assert.match(w.sent.at(-1)!, /Total for 2 tickets: 4,000,000,000 VND/);
 });

@@ -2,7 +2,8 @@
 // Dates are always ISO strings (YYYY-MM-DD) in Vietnam time.
 
 export type Region = "north" | "central" | "south";
-export type Game = Region | "mega" | "power";
+export type VietlottGame = "mega" | "power";
+export type Game = Region | VietlottGame;
 
 export type Ticket = {
   game: Game;
@@ -14,6 +15,9 @@ export type Ticket = {
   code: string;
   drawDate: string;
 };
+
+/** Identical tickets, counted. */
+export type Lot = { ticket: Ticket; quantity: number };
 
 const PROVINCES: Record<string, { name: string; region: "central" | "south"; aliases?: string[] }> = {
   angiang: { name: "An Giang", region: "south" },
@@ -53,6 +57,18 @@ const PROVINCES: Record<string, { name: string; region: "central" | "south"; ali
   thuathienhue: { name: "Thừa Thiên Huế", region: "central", aliases: ["hue", "tthue"] },
 };
 
+const NORTH_DIGITS = 5;
+const PROVINCE_DIGITS = 6;
+
+/** drawDays count from Sunday = 0. */
+const VIETLOTT_RULES: Record<VietlottGame, { picks: number; max: number; drawDays: number[]; dayNames: string }> = {
+  mega: { picks: 6, max: 45, drawDays: [3, 5, 0], dayNames: "Wed, Fri, Sun" },
+  power: { picks: 6, max: 55, drawDays: [2, 4, 6], dayNames: "Tue, Thu, Sat" },
+};
+
+const ONE_DAY_MS = 86_400_000;
+const VIETNAM_OFFSET_MS = 7 * 3_600_000; // UTC+7 all year
+
 const NORTH_NAMES = ["mienbac", "mb", "xsmb", "north", "hanoi", "thudo"];
 
 /** Lower case, no Vietnamese marks. */
@@ -75,12 +91,13 @@ export function provinceKey(name: string): string | null {
 }
 
 export function addDays(iso: string, days: number): string {
-  return new Date(Date.parse(iso + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+  return new Date(Date.parse(iso + "T00:00:00Z") + days * ONE_DAY_MS).toISOString().slice(0, 10);
 }
 
-/** Vietnam is UTC+7 all year. */
-export function vietnamDate(utcIso: string): string {
-  return new Date(Date.parse(utcIso) + 7 * 3600000).toISOString().slice(0, 10);
+/** The date and the time ("19:30") in Vietnam. */
+export function vietnamClock(now: Date): { today: string; time: string } {
+  const local = new Date(now.getTime() + VIETNAM_OFFSET_MS).toISOString();
+  return { today: local.slice(0, 10), time: local.slice(11, 16) };
 }
 
 export function shortDate(iso: string): string {
@@ -95,7 +112,7 @@ export function makeDate(day: number, month: number, year: number): string | nul
 }
 
 /** Without a year, pick the year that puts the date nearest to today. */
-function resolveDate(day: number, month: number, year: number | null, today: string): string | null {
+function resolveDate({ day, month, year }: { day: number; month: number; year: number | null }, today: string): string | null {
   if (year !== null) return makeDate(day, month, year < 100 ? 2000 + year : year);
   const thisYear = Number(today.slice(0, 4));
   const distance = (iso: string) => Math.abs(Date.parse(iso) - Date.parse(today));
@@ -114,71 +131,105 @@ export const HELP = [
   "Miền Bắc 47422 mã 8 22/12",
   "Mega 8 13 16 33 36 43 20/12",
   "Power 5 18 19 21 44 45 22/12",
-  "No date means today.",
+  "No date means today. For several identical tickets, add x2, x3...",
 ].join("\n");
 
-export function parseTicketLine(line: string, today: string): { ticket: Ticket } | { error: string } {
+/** The same for identical tickets only, so each ticket is saved once, with a quantity. */
+export const ticketId = (t: Ticket) => [t.game, t.province, t.numbers, t.code, t.drawDate].join("|");
+
+export function combine(lots: Lot[]): Lot[] {
+  const byId = new Map<string, Lot>();
+  for (const { ticket, quantity } of lots) {
+    const id = ticketId(ticket);
+    byId.set(id, { ticket, quantity: quantity + (byId.get(id)?.quantity ?? 0) });
+  }
+  return [...byId.values()];
+}
+
+type Parsed = Lot | { error: string };
+
+export function parseTicketLine(line: string, today: string): Parsed {
   let rest = " " + plain(line).trim() + " ";
 
   // Remove the game's own "6/45" before looking for dates.
-  let vietlott: "mega" | "power" | null = null;
+  let vietlott: VietlottGame | null = null;
   rest = rest.replace(/\b(mega|power)\b\s*(?:6\s*\/\s*[45]5\b|6[45]5\b)?/, (_all, game) => {
     vietlott = game;
     return " ";
   });
 
-  let drawDate = today;
-  const dates = [...rest.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g)];
+  let quantity = 1;
+  rest = rest.replace(/\s[x×]\s*(\d{1,3})(?=\s)/, (_all, count) => {
+    quantity = Number(count);
+    return " ";
+  });
+  if (quantity === 0) return { error: "the quantity must be at least 1" };
+
+  const dated = takeDate(rest, today);
+  if ("error" in dated) return dated;
+  const parsed = vietlott ? parseVietlottTicket(vietlott, dated) : parseTraditionalTicket(dated);
+  return "error" in parsed ? parsed : { ...parsed, quantity };
+}
+
+/** The draw date, and the text that is left without it. No date means today. */
+type Dated = { drawDate: string; rest: string };
+type ParsedTicket = { ticket: Ticket } | { error: string };
+
+function takeDate(line: string, today: string): Dated | { error: string } {
+  const dates = [...line.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g)];
   if (dates.length > 1) return { error: "I found more than one date" };
+  let drawDate = today;
+  let rest = line;
   if (dates.length === 1) {
     const [text, d, m, y] = dates[0];
-    const found = resolveDate(Number(d), Number(m), y ? Number(y) : null, today);
+    const found = resolveDate({ day: Number(d), month: Number(m), year: y ? Number(y) : null }, today);
     if (!found) return { error: `${text} is not a real date` };
     drawDate = found;
-    rest = rest.replace(text, " ");
+    rest = line.replace(text, " ");
   }
   if (rest.includes("/")) return { error: "I could not read the date, please write it like 22/12" };
+  return { drawDate, rest };
+}
 
-  if (vietlott) {
-    if (/[a-z]/.test(rest)) return { error: "I could not read this ticket" };
-    const picks = (rest.match(/\d+/g) ?? []).map(Number);
-    const max = vietlott === "mega" ? 45 : 55;
-    if (picks.length !== 6) return { error: `a ${vietlott} ticket needs 6 numbers, I found ${picks.length}` };
-    if (new Set(picks).size !== 6) return { error: "a number is repeated" };
-    if (picks.some((n) => n < 1 || n > max)) return { error: `${vietlott} numbers go from 1 to ${max}` };
-    const weekday = new Date(drawDate + "T00:00:00Z").getUTCDay();
-    const drawDays = vietlott === "mega" ? [3, 5, 0] : [2, 4, 6];
-    if (!drawDays.includes(weekday)) {
-      return {
-        error: `${shortDate(drawDate)} is not a ${vietlott} draw day (${vietlott === "mega" ? "Wed, Fri, Sun" : "Tue, Thu, Sat"})`,
-      };
-    }
-    picks.sort((a, b) => a - b);
-    return { ticket: { game: vietlott, province: "", numbers: picks.join(" "), code: "", drawDate } };
+function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): ParsedTicket {
+  if (/[a-z]/.test(rest)) return { error: "I could not read this ticket" };
+  const { picks: count, max, drawDays, dayNames } = VIETLOTT_RULES[game];
+  const picks = (rest.match(/\d+/g) ?? []).map(Number);
+  if (picks.length !== count) return { error: `a ${game} ticket needs ${count} numbers, I found ${picks.length}` };
+  if (new Set(picks).size !== count) return { error: "a number is repeated" };
+  if (picks.some((n) => n < 1 || n > max)) return { error: `${game} numbers go from 1 to ${max}` };
+  if (!drawDays.includes(new Date(drawDate + "T00:00:00Z").getUTCDay())) {
+    return { error: `${shortDate(drawDate)} is not a ${game} draw day (${dayNames})` };
   }
+  picks.sort((a, b) => a - b);
+  return { ticket: { game, province: "", numbers: picks.join(" "), code: "", drawDate } };
+}
 
+function parseTraditionalTicket({ drawDate, rest }: Dated): ParsedTicket {
   let code = "";
-  rest = rest.replace(/\b(?:ma|ky hieu|kh)\s*:?\s*(\d{1,2})\s*[a-z]{0,2}(?=\s)/, (_all, c) => {
+  const withoutCode = rest.replace(/\b(?:ma|ky hieu|kh)\s*:?\s*(\d{1,2})\s*[a-z]{0,2}(?=\s)/, (_all, c) => {
     code = String(Number(c));
     return " ";
   });
 
-  const digits = rest.match(/\d+/g) ?? [];
-  const name = rest.replace(/[\d]+/g, " ").replace(/\b(?:ve|so|dai|tinh|xs|ngay)\b/g, " ");
+  const digits = withoutCode.match(/\d+/g) ?? [];
+  const name = withoutCode.replace(/[\d]+/g, " ").replace(/\b(?:ve|so|dai|tinh|xs|ngay)\b/g, " ");
   const nameKey = name.replace(/[^a-z]/g, "");
   if (digits.length !== 1) {
     return { error: digits.length === 0 ? "I found no ticket number" : "I found more than one number" };
   }
 
   if (NORTH_NAMES.includes(nameKey)) {
-    if (digits[0].length !== 5) return { error: `a North ticket has 5 digits, ${digits[0]} has ${digits[0].length}` };
+    if (digits[0].length !== NORTH_DIGITS) {
+      return { error: `a North ticket has ${NORTH_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
+    }
     return { ticket: { game: "north", province: "", numbers: digits[0], code, drawDate } };
   }
   const province = provinceKey(name);
   if (!province) return { error: nameKey ? "I don't know that province" : "please add the province" };
   if (code) return { error: "only North tickets use a serial code here" };
-  if (digits[0].length !== 6) {
-    return { error: `a ${PROVINCES[province].name} ticket has 6 digits, ${digits[0]} has ${digits[0].length}` };
+  if (digits[0].length !== PROVINCE_DIGITS) {
+    return { error: `a ${PROVINCES[province].name} ticket has ${PROVINCE_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
   }
   return { ticket: { game: PROVINCES[province].region, province, numbers: digits[0], code: "", drawDate } };
 }
@@ -188,3 +239,5 @@ export function describeTicket(t: Ticket): string {
     t.game === "north" ? "Miền Bắc" : t.game === "mega" ? "Mega 6/45" : t.game === "power" ? "Power 6/55" : PROVINCES[t.province].name;
   return `${place} ${t.numbers}${t.code ? ` mã ${t.code}` : ""}, ${shortDate(t.drawDate)}`;
 }
+
+export const describeLot = ({ ticket, quantity }: Lot) => describeTicket(ticket) + (quantity > 1 ? ` (×${quantity})` : "");

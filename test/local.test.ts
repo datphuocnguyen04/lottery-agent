@@ -1,9 +1,9 @@
 // Running without AWS: the ticket file, the evening clock and the message loop.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Row, Services } from "../agent/bot.ts";
 import { fileStore } from "../agent/file-store.ts";
 import { checkFree, eveningDue, localBot } from "../agent/local.ts";
@@ -14,34 +14,27 @@ function place(t: { after(fn: () => void): void }): string {
   return join(folder, "data", "tickets.json");
 }
 const row = (id: string, status: Row["status"] = "waiting"): Row => ({
-  id, status, result: "", ticket: { game: "south", province: "bentre", numbers: "776550", code: "", drawDate: "2026-12-29" },
+  id, status, quantity: 1, result: "", ticket: { game: "south", province: "bentre", numbers: "776550", code: "", drawDate: "2026-12-29" },
 });
 
-test("File store: changes at the same time are all kept, also after a restart", async (t) => {
+test("File store: files from before quantities still work", async (t) => {
   const path = place(t);
+  mkdirSync(dirname(path));
+  const { quantity: _none, ...old } = row("5-0");
+  writeFileSync(path, JSON.stringify({ rows: { "5-0": old }, photos: {} }));
   const store = fileStore(path);
-  await store.add([row("a"), row("b", "confirm"), row("c")]);
-  await Promise.all([store.update(row("a"), "won", "prize"), store.remove(row("b")), store.keepPhotoRead("p", [])]);
-  const restarted = fileStore(path);
-  assert.deepEqual((await restarted.open()).map((r) => r.id), ["c"]);
-  assert.equal(JSON.parse(readFileSync(path, "utf8")).rows.a.status, "won");
-  assert.deepEqual(await restarted.photoRead("p"), []);
-  assert.equal(await restarted.photoRead("other"), null);
-});
-
-test("File store: a finished or removed ticket cannot be changed", async (t) => {
-  const store = fileStore(place(t));
-  await store.add([row("a", "won")]);
-  await assert.rejects(store.update(row("a"), "lost", ""), /no longer open/);
-  await assert.rejects(store.update(row("gone"), "lost", ""), /no longer open/);
+  const [read] = await store.open();
+  assert.equal(read.quantity, 1);
+  await store.move([read], "won", "prize");
+  assert.equal(await store.finished(read.ticket), 1);
 });
 
 test("File store: a damaged file is an error and is left alone", async (t) => {
   const path = place(t);
-  await fileStore(path).add([row("a")]);
+  await fileStore(path).hold([row("a")]);
   writeFileSync(path, '{"rows":');
   await assert.rejects(fileStore(path).open());
-  await assert.rejects(fileStore(path).add([row("b")]));
+  await assert.rejects(fileStore(path).hold([row("b")]));
   assert.equal(readFileSync(path, "utf8"), '{"rows":');
 });
 
@@ -79,7 +72,7 @@ test("Messages: the owner's ticket is saved, a stranger's is ignored, and Telegr
   const l = loop(t, [{ update_id: 4, message: { text, chat: { id: 8 } } }, { update_id: 5, message: { text, chat: { id: 7 } } }]);
   await l.round();
   await l.round();
-  assert.deepEqual((await l.store.open()).map((r) => r.id), ["5-0"]);
+  assert.deepEqual((await l.store.open()).map((r) => r.ticket.numbers), ["776550"]);
   assert.equal(l.sent.length, 1);
   assert.deepEqual(l.asked.map((a) => a.offset), [undefined, 6]);
 });

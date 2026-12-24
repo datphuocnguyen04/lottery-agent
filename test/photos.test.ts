@@ -42,7 +42,7 @@ test("Only a clear yes or no counts as an answer", () => {
 
 test("The confirmation shows every digit", () => {
   const { tickets } = one({ game: "province", province: "Bến Tre", numbers: "000111", draw_date: "22/12/2026" });
-  assert.match(confirmMessage([{ ticket: tickets[0], result: "" }]), /• Bến Tre 000111, 22\/12\/2026/);
+  assert.match(confirmMessage([{ ticket: tickets[0], quantity: 1, saved: 0, result: "" }]), /• Bến Tre 000111, 22\/12\/2026/);
 });
 
 const bt = (numbers: string): Ticket => ({ game: "south", province: "bentre", numbers, code: "", drawDate: "2026-12-22" });
@@ -51,11 +51,11 @@ const pending: Outcome = { status: "pending", reason: "I could not reach the res
 
 test("One photo, many tickets: only wins and open tickets are held", () => {
   const { held, report } = sortPhotoTickets([
-    { ticket: bt("111161"), outcome: won },
-    { ticket: bt("222222"), outcome: { status: "lost" } },
-    { ticket: bt("333333"), outcome: { status: "no-draw" } },
-    { ticket: bt("444444"), outcome: null },
-    { ticket: bt("555555"), outcome: pending },
+    { ticket: bt("111161"), quantity: 1, outcome: won },
+    { ticket: bt("222222"), quantity: 1, outcome: { status: "lost" } },
+    { ticket: bt("333333"), quantity: 1, outcome: { status: "no-draw" } },
+    { ticket: bt("444444"), quantity: 1, outcome: null },
+    { ticket: bt("555555"), quantity: 1, outcome: pending },
   ]);
   assert.deepEqual(held.map((h) => h.ticket.numbers), ["111161", "444444", "555555"]);
   assert.match(held[0].result, /YOU WON\n\nBến Tre 111161/);
@@ -68,14 +68,14 @@ test("One photo, many tickets: only wins and open tickets are held", () => {
 });
 
 test("Nothing to save: nothing is held. Sites down: held, never called lost", () => {
-  assert.deepEqual(sortPhotoTickets([{ ticket: bt("222222"), outcome: { status: "lost" } }]).held, []);
-  const down = sortPhotoTickets([{ ticket: bt("222222"), outcome: pending }]);
+  assert.deepEqual(sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: { status: "lost" } }]).held, []);
+  const down = sortPhotoTickets([{ ticket: bt("222222"), quantity: 1, outcome: pending }]);
   assert.equal(down.held.length, 1);
   assert.equal(down.report, "");
 });
 
 test("A win that was not confirmed is never described as unchecked", () => {
-  const held = [{ ticket: bt("111161"), result: "won" }, { ticket: bt("444444"), result: "" }];
+  const held = [{ ticket: bt("111161"), quantity: 1, saved: 0, result: "won" }, { ticket: bt("444444"), quantity: 1, saved: 0, result: "" }];
   assert.match(reminder(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ Not checked:\n• Bến Tre 444444/);
   assert.match(confirmMessage(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ No result yet:\n• Bến Tre 444444/);
   assert.doesNotMatch(reminder(held.slice(0, 1)), /Not checked/);
@@ -99,4 +99,11 @@ test("Provinces are known by the longer names that tickets print", () => {
     const { tickets, problems } = readPhotoItems([item], "2026-12-24");
     assert.deepEqual([province, tickets[0]?.province, problems], [province, key, []]);
   }
+});
+
+test("The confirmation shows the quantity and the new total", () => {
+  const held = [{ ticket: bt("444444"), quantity: 2, saved: 0, result: "" }, { ticket: bt("555555"), quantity: 1, saved: 2, result: "" }];
+  const message = confirmMessage(held);
+  assert.match(message, /444444, 22\/12\/2026 \(×2\)/);
+  assert.match(message, /555555, 22\/12\/2026 \(×1 more, ×3 in total\)/);
 });

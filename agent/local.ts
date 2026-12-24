@@ -1,13 +1,13 @@
 // Runs the bot on one computer, without AWS: asks Telegram for messages and keeps tickets in a file.
 // Start: node --env-file=.env agent/local.ts
-import { eveningCheck, handleMessage, type Message, type Services } from "./bot.ts";
+import { addDays, vietnamClock } from "../lib/tickets.ts";
+import { eveningCheck, handleMessage, MAX_TRIES, reportFailure, type Message, type Services } from "./bot.ts";
 import { download } from "./download.ts";
 import { fileStore, type FileStore } from "./file-store.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { telegram, type Telegram } from "./telegram.ts";
 
 const EVENING_TIMES = ["19:30", "20:30", "21:30"]; // Vietnam time, the same as in the AWS template
-const MAX_TRIES = 3;
 const MINUTE = 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,10 +18,9 @@ type Update = { update_id: number; message?: Message & { chat?: { id?: number } 
  * "last" only on its own evening: the next morning, today's tickets have no result yet and are not overdue.
  */
 export function eveningDue(now: Date, done: string | undefined): { slot: string; last: boolean } | null {
-  const vietnam = (ms: number) => new Date(ms + 7 * 3_600_000).toISOString();
-  const time = vietnam(now.getTime()).slice(11, 16);
+  const { today, time } = vietnamClock(now);
   const passed = EVENING_TIMES.filter((t) => t <= time).at(-1);
-  const day = vietnam(now.getTime() - (passed ? 0 : 24 * 3_600_000)).slice(0, 10);
+  const day = passed ? today : addDays(today, -1);
   const slot = `${day} ${passed ?? EVENING_TIMES.at(-1)}`;
   return done !== undefined && done >= slot ? null : { slot, last: passed === EVENING_TIMES.at(-1) };
 }
@@ -46,7 +45,7 @@ export function localBot({ bot, ownerChatId, store, services, pause = sleep }: {
     try {
       const due = eveningDue(now, store.evening());
       if (!due) return;
-      await eveningCheck(due.last, services);
+      await eveningCheck({ last: due.last }, services);
       store.setEvening(due.slot);
     } catch (error) {
       eveningRetryAt = now.getTime() + MINUTE;
@@ -64,10 +63,8 @@ export function localBot({ bot, ownerChatId, store, services, pause = sleep }: {
         return await handleMessage(String(update_id), message, services);
       } catch (error) {
         console.error("message failed:", (error as Error).message);
-        if (attempt === MAX_TRIES) {
-          return await services.send("⚠️ I could not finish this message. Please send it again later.").catch(() => {});
-        }
-        if (attempt === 1) await services.send("⏳ Something is busy right now. I will try again in about a minute.").catch(() => {});
+        await reportFailure(attempt, services);
+        if (attempt === MAX_TRIES) return;
         await pause(MINUTE);
       }
     }

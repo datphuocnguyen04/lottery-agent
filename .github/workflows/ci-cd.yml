@@ -19,6 +19,12 @@ jobs:
         run: pipx run cfn-lint==1.64.0 infra/template.yaml
       - name: Type check and tests
         run: docker build --target check .
+      - name: Storage tests on a real DynamoDB engine
+        run: |
+          docker run -d --name db -p 8000:8000 amazon/dynamodb-local:3.1.0
+          docker build --target check -t check .
+          curl -s -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000
+          docker run --rm --network host -e DYNAMODB_ENDPOINT=http://localhost:8000 check node --test test/store.test.ts
       - name: Build
         run: docker build --target bundle --output dist . && docker build -t lottery-agent .
       - name: The built agent starts
