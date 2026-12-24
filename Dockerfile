@@ -16,6 +16,6 @@ RUN npm run build
 FROM scratch AS bundle
 COPY --from=build /app/dist/index.mjs /
 
-FROM public.ecr.aws/lambda/nodejs:24
+FROM public.ecr.aws/lambda/nodejs:26
 COPY --from=build /app/dist/index.mjs ${LAMBDA_TASK_ROOT}/
 CMD ["index.handler"]
