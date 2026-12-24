@@ -6,7 +6,7 @@ import {
   type Checked, type Held, type HeldAgain, type PhotoItem,
 } from "../lib/photos.ts";
 import { buildReport } from "../lib/results.ts";
-import { combine, describeLot, HELP, parseTicketLine, ticketId, vietnamClock, type Lot, type Ticket } from "../lib/tickets.ts";
+import { combine, describeLot, HELP, parseTypedLine, ticketId, vietnamClock, type Lot, type Ticket } from "../lib/tickets.ts";
 
 /**
  * confirm: read from a photo, waiting for "yes" or "no".
@@ -224,14 +224,14 @@ async function handleYes(services: Services): Promise<void> {
 async function handleTyped(id: string, text: string, services: Services): Promise<void> {
   const { today } = vietnamClock(services.now());
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const typed = lines.flatMap((line) => parseTypedLine(line, today));
   const lots: Lot[] = [];
   const problems: string[] = [];
-  for (const line of lines.slice(0, MAX_TICKETS)) {
-    const parsed = parseTicketLine(line, today);
+  for (const { text: ticketText, parsed } of typed.slice(0, MAX_TICKETS)) {
     if ("ticket" in parsed) lots.push(parsed);
-    else problems.push(`• ${line.slice(0, 80)}: ${parsed.error}`);
+    else problems.push(`• ${ticketText.slice(0, 80)}: ${parsed.error}`);
   }
-  if (lines.length > MAX_TICKETS) problems.push(`• Only the first ${MAX_TICKETS} lines were read.`);
+  if (typed.length > MAX_TICKETS) problems.push(`• Only the first ${MAX_TICKETS} tickets were read.`);
   const trouble = problems.length > 0 ? ["❌ Not saved:", ...problems].join("\n") : "";
   if (lots.length === 0) return services.send(join([trouble, HELP]));
 

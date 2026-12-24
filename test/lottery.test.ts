@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import {
   buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
 } from "../lib/results.ts";
-import { keepUntil, parseTicketLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
+import {
+  describeLot, HELP, keepUntil, parseTicketLine, parseTypedLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket,
+} from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const TODAY = "2026-12-23";
@@ -18,6 +20,9 @@ const ticket = (line: string): Ticket => {
   if ("error" in r) throw new Error(`${line}: ${r.error}`);
   return r.ticket;
 };
+/** What a typed line is read as: one short text per ticket or mistake. */
+const typed = (line: string) =>
+  parseTypedLine(line, TODAY).map(({ text, parsed }) => ("error" in parsed ? `${text}: ${parsed.error}` : describeLot(parsed)));
 const amounts = (o: Outcome) => (o.status === "won" ? o.prizes.map((p) => p.amount) : o.status);
 const bt = (n: string) => amounts(checkTraditional(ticket(`Bến Tre ${n} 22/12`), south));
 const mb = (n: string, data = north) => amounts(checkTraditional(ticket(`Miền Bắc ${n} 22/12`), data));
@@ -152,6 +157,50 @@ test("Ticket messages", () => {
     "Mega 1 1 2 3 4 5 30/12", "Mega 1 2 3 4 5 6 29/12", "Atlantis 123456", "123456", "Miền Bắc 474221", "Bến Tre 776550 123456"]) {
     assert.ok("error" in parseTicketLine(bad, TODAY), bad);
   }
+});
+
+test("Commas: several tickets in one line, where one place or a date at the end counts for all", () => {
+  const twoPlaces = ["Bến Tre 776550, 22/12/2026", "Vũng Tàu 504129, 22/12/2026"];
+  for (const line of ["Bến Tre 776550 22/12, Vũng Tàu 504129 22/12", "Bến Tre 776550,Vũng Tàu 504129 22/12,"]) assert.deepEqual(typed(line), twoPlaces, line);
+  const onePlace = ["Bến Tre 776550, 22/12/2026 (×2)", "Bến Tre 776551, 22/12/2026"];
+  for (const line of ["Bến Tre 776550 x2, 776551 22/12", "776550 x2, 776551 Bến Tre 22/12", "Đài Bến Tre, 776550, x2, 776551, ngày 22/12"]) {
+    assert.deepEqual(typed(line), onePlace, line);
+  }
+  assert.deepEqual(typed("Bến Tre 776550, Vũng Tàu 504129"), ["Bến Tre 776550, 23/12/2026", "Vũng Tàu 504129, 23/12/2026"]); // no date means today
+  assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 43 20/12, Power 6/55 5,18,19,21,44,45 22/12"), [
+    "Mega 6/45 8 13 16 33 36 43, 20/12/2026",
+    "Power 6/55 5 18 19 21 44 45, 22/12/2026",
+  ]);
+  const codes = "XSMB 47422 mã 8, 47423, mã 12 22/12";
+  for (const line of [codes, codes.normalize("NFD")]) assert.deepEqual(typed(line), ["Miền Bắc 47422 mã 8, 22/12/2026", "Miền Bắc 47423 mã 12, 22/12/2026"]);
+});
+
+test("Commas: an unclear place or date is never guessed", () => {
+  const noDate = "please add the date, or write one date at the end of the line";
+  assert.deepEqual(typed("Bến Tre 776550 22/12, Vũng Tàu 504129"), ["Bến Tre 776550, 22/12/2026", `Vũng Tàu 504129: ${noDate}`]);
+  assert.deepEqual(typed("Bến Tre 776550, Đà Nẵng 123456 23/12, Vũng Tàu 504129 22/12"), [
+    `Bến Tre 776550: ${noDate}`, "Đà Nẵng 123456, 23/12/2026", "Vũng Tàu 504129, 22/12/2026",
+  ]);
+  assert.deepEqual(typed("Bến Tre 776550, 776551, Vũng Tàu 504129 22/12"), [
+    "Bến Tre 776550, 22/12/2026", "776551: please add the province", "Vũng Tàu 504129, 22/12/2026",
+  ]);
+  assert.deepEqual(typed("Bến Tre 776550, Bến Tre 776551, Vũng Tàu 22/12"), [
+    "Bến Tre 776550, 22/12/2026", "Bến Tre 776551, 22/12/2026", "Vũng Tàu 22/12: I found no ticket number",
+  ]);
+});
+
+test("Commas inside one ticket still mean one ticket", () => {
+  for (const line of ["Bến Tre, 776550, 22/12", "776550, Bến Tre, 22/12", "Bến Tre 776550 x1, 22/12", "x1, Bến Tre 776550 22/12"]) {
+    assert.deepEqual(typed(line), ["Bến Tre 776550, 22/12/2026"], line);
+  }
+  assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 43, 20/12"), ["Mega 6/45 8 13 16 33 36 43, 20/12/2026"]);
+  assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 20/12"), ["Mega 8, 13, 16, 33, 36, 20/12: a mega ticket needs 6 numbers, I found 5"]);
+});
+
+test("Every example in the help can be read", () => {
+  const examples = HELP.split("\n").filter((line) => line.includes("/12"));
+  assert.equal(examples.length, 7);
+  for (const line of examples) assert.ok(parseTypedLine(line, TODAY).every(({ parsed }) => "ticket" in parsed), line);
 });
 
 test("Report wording and Vietnam date", () => {
