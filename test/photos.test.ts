@@ -87,3 +87,16 @@ test("Dates are read however the ticket prints them", () => {
     assert.equal(tickets[0]?.drawDate, "2026-12-21", draw_date);
   }
 });
+
+test("Provinces are known by the longer names that tickets print", () => {
+  const names = {
+    "Bà Rịa Vũng Tàu": "vungtau", "BÀ RỊA - VŨNG TÀU": "vungtau", "Xổ số kiến thiết Vũng Tàu": "vungtau",
+    "Thành phố Hồ Chí Minh": "hochiminh", "TP. HCM": "hochiminh", "TP.HỒ CHÍ MINH": "hochiminh",
+    "Đà Lạt - Lâm Đồng": "lamdong", "Tỉnh Bến Tre": "bentre", "Thành phố Huế": "thuathienhue",
+  };
+  for (const [province, key] of Object.entries(names)) {
+    const item = { game: "province", province, numbers: "504129", code: "", draw_date: "22/12/2026" };
+    const { tickets, problems } = readPhotoItems([item], "2026-12-24");
+    assert.deepEqual([province, tickets[0]?.province, problems], [province, key, []]);
+  }
+});

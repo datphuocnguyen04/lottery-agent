@@ -27,16 +27,16 @@ const PROVINCES: Record<string, { name: string; region: "central" | "south"; ali
   dongnai: { name: "Đồng Nai", region: "south" },
   dongthap: { name: "Đồng Tháp", region: "south" },
   haugiang: { name: "Hậu Giang", region: "south" },
-  hochiminh: { name: "Hồ Chí Minh", region: "south", aliases: ["hcm", "tphcm", "tphochiminh", "saigon", "sg"] },
+  hochiminh: { name: "Hồ Chí Minh", region: "south", aliases: ["hcm", "saigon", "sg"] },
   kiengiang: { name: "Kiên Giang", region: "south" },
-  lamdong: { name: "Lâm Đồng (Đà Lạt)", region: "south", aliases: ["dalat"] },
+  lamdong: { name: "Lâm Đồng (Đà Lạt)", region: "south", aliases: ["dalat", "dalatlamdong", "lamdongdalat"] },
   longan: { name: "Long An", region: "south" },
   soctrang: { name: "Sóc Trăng", region: "south" },
   tayninh: { name: "Tây Ninh", region: "south" },
   tiengiang: { name: "Tiền Giang", region: "south" },
   travinh: { name: "Trà Vinh", region: "south" },
   vinhlong: { name: "Vĩnh Long", region: "south" },
-  vungtau: { name: "Vũng Tàu", region: "south" },
+  vungtau: { name: "Vũng Tàu", region: "south", aliases: ["bariavungtau", "brvt"] },
   binhdinh: { name: "Bình Định", region: "central" },
   danang: { name: "Đà Nẵng", region: "central" },
   daklak: { name: "Đắk Lắk", region: "central", aliases: ["dacklac", "daclac", "daclak", "daklac"] },
@@ -65,7 +65,8 @@ export function plain(text: string): string {
 }
 
 export function provinceKey(name: string): string | null {
-  const key = plain(name).replace(/[^a-z]/g, "");
+  // Tickets may print more than the name: "Xổ số kiến thiết tỉnh ...", "Thành phố ...", "TP. ...".
+  const key = plain(name).replace(/[^a-z]/g, "").replace(/^(xo(so)?kienthiet|xskt)?(tinh|thanhpho|tp)?/, "");
   if (PROVINCES[key]) return key;
   for (const [canonical, info] of Object.entries(PROVINCES)) {
     if (info.aliases?.includes(key)) return canonical;
