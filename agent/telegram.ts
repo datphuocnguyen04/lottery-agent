@@ -1,0 +1,73 @@
+// Telegram calls. The bot token is part of every address, so no address or raw error may leave this file.
+
+const MAX_TEXT = 4000; // Telegram allows 4096
+
+export type Telegram = ReturnType<typeof telegram>;
+
+/** Splits at line breaks, so a long list never loses its end. */
+export function splitText(text: string, max = MAX_TEXT): string[] {
+  const parts: string[] = [];
+  let part = "";
+  for (const line of text.split("\n")) {
+    if (part && part.length + 1 + line.length > max) {
+      parts.push(part);
+      part = "";
+    }
+    part = part ? `${part}\n${line}` : line;
+  }
+  return [...parts, part].filter((p) => p.trim());
+}
+
+export function telegram(token: string, request: typeof fetch = fetch, pause = (ms: number) => new Promise((r) => setTimeout(r, ms))) {
+  async function fetchSafely(what: string, url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await request(url, { ...init, signal: AbortSignal.timeout(20_000) });
+    } catch {
+      throw new Error(`Telegram ${what}: no answer`);
+    }
+  }
+
+  async function call<T>(method: string, body: object): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      let problem: string;
+      let wait = attempt * 1000;
+      let retry = true;
+      try {
+        const response = await fetchSafely(method, `https://api.telegram.org/bot${token}/${method}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const answer = (await response.json().catch(() => ({}))) as {
+          ok?: boolean; result?: T; description?: string; parameters?: { retry_after?: number };
+        };
+        if (answer.ok) return answer.result as T;
+        problem = `Telegram ${method}: ${response.status} ${answer.description ?? ""}`;
+        retry = response.status === 429 || response.status >= 500;
+        if (answer.parameters?.retry_after) wait = Math.min(answer.parameters.retry_after, 10) * 1000;
+      } catch (error) {
+        problem = (error as Error).message;
+      }
+      if (!retry || attempt === 3) throw new Error(problem);
+      await pause(wait);
+    }
+  }
+
+  return {
+    call,
+    async send(chatId: string, text: string): Promise<void> {
+      for (const part of splitText(text)) {
+        await call("sendMessage", { chat_id: chatId, text: part, link_preview_options: { is_disabled: true } });
+      }
+    },
+    async openFile(fileId: string): Promise<{ data: Buffer; type: string }> {
+      const file = await call<{ file_path?: string }>("getFile", { file_id: fileId });
+      if (!file.file_path) throw new Error("Telegram getFile: no path");
+      const response = await fetchSafely("download", `https://api.telegram.org/file/bot${token}/${file.file_path}`, {});
+      if (!response.ok) throw new Error(`Telegram download: ${response.status}`);
+      const ending = file.file_path.split(".").at(-1)!.toLowerCase();
+      const type = ({ png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif" } as Record<string, string>)[ending];
+      return { data: Buffer.from(await response.arrayBuffer()), type: type ?? "image/jpeg" };
+    },
+  };
+}

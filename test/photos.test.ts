@@ -1,0 +1,89 @@
+// Run: node --test test/*.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { answerOf, confirmMessage, readPhotoItems, reminder, sortPhotoTickets } from "../lib/photos.ts";
+import type { Outcome } from "../lib/results.ts";
+import type { Ticket } from "../lib/tickets.ts";
+
+const TODAY = "2026-12-23";
+const one = (item: object) => readPhotoItems([item], TODAY);
+
+test("Good photos become tickets", () => {
+  assert.deepEqual(one({ game: "north", numbers: "04742", code: "8NA", draw_date: "22/12/2026" }).tickets, [
+    { game: "north", province: "", numbers: "04742", code: "8", drawDate: "2026-12-22" },
+  ]);
+  assert.equal(one({ game: "province", province: "Bến Tre", numbers: "009 825", draw_date: "22/12/2026" }).tickets[0].numbers, "009825");
+  assert.equal(one({ game: "mega", numbers: "05 12 23 30 38 44", draw_date: "30/12/2026" }).tickets[0].numbers, "5 12 23 30 38 44");
+});
+
+test("Anything unclear is refused, never guessed", () => {
+  for (const item of [
+    { game: "province", province: "Bến Tre", numbers: "77?550", draw_date: "22/12/2026" },
+    { game: "province", province: "Bến Tre", numbers: "776550", draw_date: "" }, // must not become today
+    { game: "province", province: "Bến Tre", numbers: "776550", draw_date: "22/12" },
+    { game: "province", province: "", numbers: "776550", draw_date: "22/12/2026" },
+    { game: "province", province: "Bến Tre", numbers: "77655", draw_date: "22/12/2026" },
+    { game: "north", numbers: "009825", code: "1", draw_date: "03/09/2012" },
+    { game: "mega", numbers: "5 12 23 30 38 44", draw_date: "29/12/2026" }, // not a draw day
+    { game: "other", numbers: "123456", draw_date: "22/12/2026" },
+    {},
+  ]) {
+    const r = one(item);
+    assert.equal(r.tickets.length, 0, JSON.stringify(item));
+    assert.equal(r.problems.length, 1);
+  }
+});
+
+test("Only a clear yes or no counts as an answer", () => {
+  for (const w of ["yes", "Yes!", " OK ", "có", "Đúng"]) assert.equal(answerOf(w), "yes", w);
+  for (const w of ["no", "Không", "sai."]) assert.equal(answerOf(w), "no", w);
+  for (const w of ["yes but the last digit is 5", "Bến Tre 776550", "", "not ok"]) assert.equal(answerOf(w), null, w);
+});
+
+test("The confirmation shows every digit", () => {
+  const { tickets } = one({ game: "province", province: "Bến Tre", numbers: "000111", draw_date: "22/12/2026" });
+  assert.match(confirmMessage([{ ticket: tickets[0], result: "" }]), /• Bến Tre 000111, 22\/12\/2026/);
+});
+
+const bt = (numbers: string): Ticket => ({ game: "south", province: "bentre", numbers, code: "", drawDate: "2026-12-22" });
+const won: Outcome = { status: "won", prizes: [{ name: "8th prize", amount: 100_000 }], total: 100_000 };
+const pending: Outcome = { status: "pending", reason: "I could not reach the results" };
+
+test("One photo, many tickets: only wins and open tickets are held", () => {
+  const { held, report } = sortPhotoTickets([
+    { ticket: bt("111161"), outcome: won },
+    { ticket: bt("222222"), outcome: { status: "lost" } },
+    { ticket: bt("333333"), outcome: { status: "no-draw" } },
+    { ticket: bt("444444"), outcome: null },
+    { ticket: bt("555555"), outcome: pending },
+  ]);
+  assert.deepEqual(held.map((h) => h.ticket.numbers), ["111161", "444444", "555555"]);
+  assert.match(held[0].result, /YOU WON\n\nBến Tre 111161/);
+  assert.doesNotMatch(held[0].result, /222222/); // each row stores its own result only
+  assert.deepEqual(held.slice(1).map((h) => h.result), ["", ""]);
+  // Every settled number is shown, because losing tickets are never confirmed.
+  for (const n of ["111161", "222222", "333333"]) assert.match(report, new RegExp(n));
+  assert.doesNotMatch(report, /444444|555555/);
+  assert.match(report, /please type that ticket/);
+});
+
+test("Nothing to save: nothing is held. Sites down: held, never called lost", () => {
+  assert.deepEqual(sortPhotoTickets([{ ticket: bt("222222"), outcome: { status: "lost" } }]).held, []);
+  const down = sortPhotoTickets([{ ticket: bt("222222"), outcome: pending }]);
+  assert.equal(down.held.length, 1);
+  assert.equal(down.report, "");
+});
+
+test("A win that was not confirmed is never described as unchecked", () => {
+  const held = [{ ticket: bt("111161"), result: "won" }, { ticket: bt("444444"), result: "" }];
+  assert.match(reminder(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ Not checked:\n• Bến Tre 444444/);
+  assert.match(confirmMessage(held), /Won:\n• Bến Tre 111161[^\n]*\n\n⏳ No result yet:\n• Bến Tre 444444/);
+  assert.doesNotMatch(reminder(held.slice(0, 1)), /Not checked/);
+});
+
+test("Dates are read however the ticket prints them", () => {
+  for (const draw_date of ["21/12/2026", "21-12-2026", "21.12.2026", "21 - 12 - 2026"]) {
+    const { tickets } = readPhotoItems([{ game: "province", province: "Hồ Chí Minh", numbers: "328812", code: "", draw_date }], "2026-12-24");
+    assert.equal(tickets[0]?.drawDate, "2026-12-21", draw_date);
+  }
+});

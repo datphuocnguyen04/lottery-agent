@@ -1,0 +1,169 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lottery agent - reads ticket photos from Telegram, checks prizes, keeps the wins.
+
+Parameters:
+  CodeBucket: { Type: String }
+  CodeKey: { Type: String }
+  OwnerChatId: { Type: String, Description: The only Telegram chat the bot answers. }
+  GeminiModel: { Type: String, Default: gemini-3.5-flash-lite }
+  KeyPrefix: { Type: String, Default: /lottery-agent }
+
+Resources:
+  # ---- stored tickets. Kept even if this stack is deleted.
+  Tickets:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PROVISIONED # the free tier covers 25 of each, on-demand has none
+      ProvisionedThroughput: { ReadCapacityUnits: 10, WriteCapacityUnits: 10 }
+      KeySchema:
+        - { AttributeName: group, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+      AttributeDefinitions:
+        - { AttributeName: group, AttributeType: S }
+        - { AttributeName: id, AttributeType: S }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+      DeletionProtectionEnabled: true
+
+  # ---- messages wait here, in order
+  Messages:
+    Type: AWS::SQS::Queue
+    Properties:
+      FifoQueue: true
+      ContentBasedDeduplication: true
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 900
+      MessageRetentionPeriod: 86400
+      RedrivePolicy: { deadLetterTargetArn: !GetAtt FailedMessages.Arn, maxReceiveCount: 3 }
+  FailedMessages:
+    Type: AWS::SQS::Queue
+    Properties: { FifoQueue: true, SqsManagedSseEnabled: true, MessageRetentionPeriod: 604800 }
+
+  # ---- public address for Telegram
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: { Name: !Sub "${AWS::StackName}", ProtocolType: HTTP }
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 }
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: POST /telegram, Target: !Sub "integrations/${ApiToQueue}" }
+  ApiToQueue:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationSubtype: SQS-SendMessage
+      PayloadFormatVersion: "1.0"
+      CredentialsArn: !GetAtt ApiRole.Arn
+      RequestParameters:
+        QueueUrl: !Ref Messages
+        MessageBody: $request.body
+        # The agent compares this with its own copy. Strangers land in other groups, so they cannot hold up real messages.
+        MessageGroupId: $request.header.X-Telegram-Bot-Api-Secret-Token
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: apigateway.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: send
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt Messages.Arn }]
+
+  # ---- the agent
+  Agent:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      MemorySize: 512
+      Timeout: 150
+      Role: !GetAtt AgentRole.Arn
+      LoggingConfig: { LogGroup: !Ref Logs }
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Tickets
+          QUEUE_URL: !Ref Messages
+          WEBHOOK_URL: !Sub "${Api.ApiEndpoint}/telegram"
+          KEY_PREFIX: !Ref KeyPrefix
+          OWNER_CHAT_ID: !Ref OwnerChatId
+          GEMINI_MODEL: !Ref GeminiModel
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 14 }
+  AgentFromQueue:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt Messages.Arn
+      FunctionName: !Ref Agent
+      BatchSize: 1
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      ScalingConfig: { MaximumConcurrency: 2 }
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: agent
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt Tickets.Arn
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
+                Resource: !GetAtt Messages.Arn
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KeyPrefix}/*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+
+  # ---- evening checks, Vietnam time.
+  EveningCheck:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(30 19,20 * * ? *)
+      ScheduleExpressionTimezone: Asia/Ho_Chi_Minh
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target: { Arn: !GetAtt Agent.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"evening":true}' }
+  LastEveningCheck:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(30 21 * * ? *)
+      ScheduleExpressionTimezone: Asia/Ho_Chi_Minh
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target: { Arn: !GetAtt Agent.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"evening":true,"last":true}' }
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt Agent.Arn }]
+
+Outputs:
+  AgentName: { Value: !Ref Agent }
+  TableName: { Value: !Ref Tickets }
+  WebhookUrl: { Value: !Sub "${Api.ApiEndpoint}/telegram" }
+  QueueUrl: { Value: !Ref Messages }
+  FailedQueueUrl: { Value: !Ref FailedMessages }

@@ -1,0 +1,208 @@
+// Run: node --test test/lottery.test.ts
+// Expected values are typed by hand from the saved results in fixtures/ and the official prize tables.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
+} from "../lib/results.ts";
+import { parseTicketLine, provinceKey, vietnamDate, type Region, type Ticket } from "../lib/tickets.ts";
+
+const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
+const TODAY = "2026-12-23";
+const south = { draws: parseRss(read("mien-nam-xsmn.rss"), "south", "2026-12-22"), conflicts: [], oneSite: [], unsettled: false };
+const north = { draws: parseRss(read("mien-bac-xsmb.rss"), "north", "2026-12-22"), conflicts: [], oneSite: [], unsettled: false };
+
+const ticket = (line: string): Ticket => {
+  const r = parseTicketLine(line, TODAY);
+  if ("error" in r) throw new Error(`${line}: ${r.error}`);
+  return r.ticket;
+};
+const amounts = (o: Outcome) => (o.status === "won" ? o.prizes.map((p) => p.amount) : o.status);
+const bt = (n: string) => amounts(checkTraditional(ticket(`Bến Tre ${n} 22/12`), south));
+const mb = (n: string, data = north) => amounts(checkTraditional(ticket(`Miền Bắc ${n} 22/12`), data));
+
+test("South: every prize level, Bến Tre 22/12/2026", () => {
+  assert.deepEqual(bt("776550"), [2_000_000_000]);
+  assert.deepEqual(bt("176550"), [50_000_000]); // first digit wrong
+  assert.deepEqual(bt("776551"), [6_000_000]); // last digit wrong
+  assert.deepEqual(bt("716550"), [6_000_000]); // second digit wrong
+  assert.deepEqual(bt("118984"), [30_000_000]);
+  assert.deepEqual(bt("143274"), [15_000_000]);
+  assert.deepEqual(bt("197822"), [10_000_000]);
+  assert.deepEqual(bt("146537"), [10_000_000]);
+  assert.deepEqual(bt("149050"), [3_000_000]);
+  assert.deepEqual(bt("110652"), [1_000_000]);
+  assert.deepEqual(bt("110578"), [400_000]);
+  assert.deepEqual(bt("111395"), [200_000]); // 7th prize is 395, not the feed's glued 3958
+  assert.deepEqual(bt("111161"), [100_000]);
+  assert.equal(bt("111111"), "lost");
+  assert.equal(bt("113958"), "lost"); // would "win" if the glued line were read literally
+  assert.equal(bt("176551"), "lost"); // two digits wrong
+});
+
+test("South: one ticket can win several prizes", () => {
+  const draws = structuredClone(south.draws);
+  draws.bentre.levels["8"] = ["50"];
+  draws.bentre.levels["7"] = ["550"];
+  const o = checkTraditional(ticket("Bến Tre 776550 22/12"), { draws, conflicts: [], oneSite: [], unsettled: false });
+  assert.deepEqual(amounts(o), [2_000_000_000, 200_000, 100_000]);
+  assert.equal(o.status === "won" && o.total, 2_000_300_000);
+});
+
+test("North: every prize level, 22/12/2026", () => {
+  assert.deepEqual(mb("24804"), [10_000_000]);
+  assert.deepEqual(mb("91823"), [5_000_000]);
+  assert.deepEqual(mb("00866"), [1_000_000]);
+  assert.deepEqual(mb("18814"), [400_000]);
+  assert.deepEqual(mb("17121"), [200_000]);
+  assert.deepEqual(mb("11714"), [100_000]);
+  assert.deepEqual(mb("11193"), [40_000]);
+  assert.deepEqual(mb("11122"), [40_000]); // consolation: last two of 47422
+  assert.equal(mb("11111"), "lost");
+  assert.deepEqual(mb("19346"), [1_000_000, 40_000]); // 3rd prize and 7th prize 46
+});
+
+test("North: the special prize depends on the serial code", () => {
+  const withCodes = { draws: { north: { ...north.draws.north, codes: ["1", "4", "8", "10", "11", "13"] } }, conflicts: [], oneSite: [], unsettled: false };
+  assert.deepEqual(mb("47422 mã 8", withCodes), [500_000_000]);
+  assert.deepEqual(mb("47422 mã 08", withCodes), [500_000_000]);
+  assert.deepEqual(mb("47422 mã 2", withCodes), [25_000_000]);
+  assert.deepEqual(mb("47422", withCodes), [null]); // no code on the ticket: ask the user to look
+  assert.deepEqual(mb("47422 mã 8"), [null]); // codes not published
+});
+
+test("Vietlott: every prize level", () => {
+  const mega = parseVietlott(read("power645.jsonl"), "mega"); // 20/12: 8 13 16 33 36 43
+  const power = parseVietlott(read("power655.jsonl"), "power"); // 22/12: 5 18 19 21 44 45 + 34
+  const m = (n: string) => amounts(checkVietlott(ticket(`Mega ${n} 20/12`), mega));
+  const p = (n: string) => amounts(checkVietlott(ticket(`Power 6/55 ${n} 22/12`), power));
+  assert.deepEqual(m("8 13 16 33 36 43"), [null]);
+  assert.deepEqual(m("8 13 16 33 36 1"), [10_000_000]);
+  assert.deepEqual(m("8 13 16 33 1 2"), [300_000]);
+  assert.deepEqual(m("8 13 16 1 2 3"), [30_000]);
+  assert.equal(m("8 13 1 2 3 4"), "lost");
+  assert.deepEqual(p("45 44 21 19 18 5"), [null]);
+  const j2 = checkVietlott(ticket("Power 5 18 19 21 44 34 22/12"), power);
+  assert.equal(j2.status === "won" && j2.prizes[0].name, "Jackpot 2");
+  assert.deepEqual(p("5 18 19 21 44 1"), [40_000_000]);
+  assert.deepEqual(p("5 18 19 21 1 34"), [500_000]); // special number does not help below Jackpot 2
+  assert.deepEqual(p("5 18 19 1 2 34"), [50_000]);
+  assert.equal(p("5 18 1 2 3 34"), "lost");
+  assert.equal(checkVietlott(ticket("Power 1 2 3 4 5 6 24/12"), power).status, "pending");
+});
+
+test("Site faults: a wrong or old draw is never used", () => {
+  const page = read("page-xsmb-20-12-2026.html"); // titled 20/12, holds 16/12
+  assert.deepEqual(parsePage(page, "north", "2026-12-20"), {});
+  assert.equal(parsePage(page, "north", "2026-12-16").north.levels.DB[0], "41379");
+  const feed = read("mien-nam-xsmn.rss"); // holds an item from 29/9/2025
+  assert.deepEqual(parseRss(feed, "south", "2026-09-29"), {});
+  assert.equal(parseRss(feed, "south", "2025-09-29").camau.levels.DB[0], "814605");
+  for (const f of ["page-xsmn-today-before-draw.html", "page-future.html"]) {
+    assert.deepEqual(parsePage(read(f), "south", TODAY), {});
+  }
+});
+
+test("Page and feed agree wherever both have a draw", () => {
+  const same = (region: Region, page: string, feed: string, date: string, keys: string[]) => {
+    const a = parsePage(read(page), region, date);
+    const b = parseRss(read(feed), region, date);
+    assert.deepEqual(Object.keys(a).sort(), keys);
+    assert.deepEqual(Object.keys(b).sort(), keys);
+    assert.deepEqual(mergeDraws({ minhNgoc: {}, page: a, feed: b }, region).conflicts, []);
+  };
+  same("south", "page-xsmn-22-12-2026.html", "mien-nam-xsmn.rss", "2026-12-22", ["baclieu", "bentre", "vungtau"]);
+  same("north", "page-xsmb-20-12-2026.html", "mien-bac-xsmb.rss", "2026-12-16", ["north"]);
+});
+
+test("Pages use other province spellings", () => {
+  assert.equal(provinceKey("dack-lac"), "daklak"); // xskt.com.vn page for 22/12/2026
+  assert.deepEqual(Object.keys(parsePage(read("page-xsmn-20-12-2026.html"), "south", "2026-12-20")).sort(), ["kiengiang", "lamdong", "tiengiang"]);
+  assert.deepEqual(Object.keys(parsePage(read("page-xsmt-19-12-2026.html"), "central", "2026-12-19")).sort(), ["daknong", "danang", "quangngai"]);
+  assert.deepEqual(Object.keys(parsePage(read("page-xsmt-20-12-2026.html"), "central", "2026-12-20")).sort(), ["khanhhoa", "kontum", "thuathienhue"]);
+});
+
+test("Missing, partial or conflicting results never say 'no prize'", () => {
+  const t = ticket("Bến Tre 111111 22/12");
+  assert.equal(checkTraditional(t, { draws: {}, conflicts: [], oneSite: [], unsettled: false }).status, "pending");
+  const half = structuredClone(south.draws.bentre);
+  half.levels["4"].pop();
+  assert.equal(isComplete(half, "south"), false);
+  const other = structuredClone(south.draws);
+  other.bentre.levels.DB = ["111111"];
+  assert.equal(checkTraditional(t, mergeDraws({ minhNgoc: {}, page: south.draws, feed: other }, "south")).status, "pending");
+  assert.equal(checkTraditional(ticket("Cà Mau 111111 22/12"), south).status, "no-draw"); // draws on Mondays
+  // One province still drawing, or an unknown spelling: wait instead of closing the ticket.
+  const { bentre: _gone, ...others } = south.draws;
+  assert.equal(checkTraditional(t, mergeDraws({ minhNgoc: {}, page: { ...others, bentre: half }, feed: {} }, "south")).status, "pending");
+  assert.equal(checkTraditional(t, mergeDraws({ minhNgoc: {}, page: { ...others, "?ben-tree": south.draws.bentre }, feed: {} }, "south")).status, "pending");
+});
+
+test("Ticket messages", () => {
+  assert.deepEqual(ticket("bến tre 776550 29/12"), { game: "south", province: "bentre", numbers: "776550", code: "", drawDate: "2026-12-29" });
+  assert.equal(ticket("ben tre 012345").numbers, "012345"); // keeps the leading zero
+  assert.equal(ticket("ben tre 012345").drawDate, TODAY);
+  assert.equal(ticket("TP.HCM 123456 2/1").drawDate, "2027-01-02"); // next year
+  assert.equal(ticket("Đà Lạt 123456 20/12").province, "lamdong");
+  assert.equal(ticket("Huế 123456 20/12/26").province, "thuathienhue");
+  assert.equal(ticket("Mega 6/45 05-12-23-30-38-44 30/12").numbers, "5 12 23 30 38 44");
+  assert.deepEqual(ticket("MB 47422 ký hiệu 8 22/12").code, "8");
+  for (const bad of ["hello", "Bến Tre 77655 22/12", "Bến Tre 776550 31/2", "Mega 1 2 3 4 5 30/12", "Mega 1 2 3 4 5 46 30/12",
+    "Mega 1 1 2 3 4 5 30/12", "Mega 1 2 3 4 5 6 29/12", "Atlantis 123456", "123456", "Miền Bắc 474221", "Bến Tre 776550 123456"]) {
+    assert.ok("error" in parseTicketLine(bad, TODAY), bad);
+  }
+});
+
+test("Report wording and Vietnam date", () => {
+  const items = ["Bến Tre 776550 22/12", "Bến Tre 111111 22/12"].map((l) => ({ ticket: ticket(l), outcome: checkTraditional(ticket(l), south) }));
+  items.push({ ticket: ticket("Bến Tre 222222 29/12"), outcome: { status: "pending", reason: "results not published yet" } });
+  const text = buildReport(items);
+  assert.match(text, /YOU WON\n\nBến Tre 776550, 22\/12\/2026\n• Special prize \(Đặc biệt\): 2,000,000,000 VND/);
+  assert.match(text, /No prize:\n• Bến Tre 111111/);
+  assert.match(text, /No result yet, I will check again:\n• Bến Tre 222222/);
+  assert.equal(vietnamDate("2026-12-23T18:00:00Z"), "2026-12-24");
+});
+
+test("Minh Ngọc: read by its own dates, and matches the other site", () => {
+  const mn = read("minhngoc-mien-nam-22-12-2026.html"); // holds 16/12 to 22/12
+  const bac = read("minhngoc-mien-bac-22-12-2026.html");
+  const trung = read("minhngoc-mien-trung-22-12-2026.html");
+  assert.equal(parseMinhNgoc(mn, "south", "2026-12-21").hochiminh.levels.DB[0], "713256");
+  assert.deepEqual(parseMinhNgoc(mn, "south", "2026-12-23"), {});
+  assert.deepEqual(parseMinhNgoc(mn, "south", "2025-12-22"), {});
+  const same = (region: Region, page: string, feed: string, html: string, date: string) => {
+    const minhNgoc = parseMinhNgoc(html, region, date);
+    const merged = mergeDraws({ minhNgoc, page: parsePage(read(page), region, date), feed: parseRss(read(feed), region, date) }, region);
+    assert.ok(Object.keys(minhNgoc).length > 0);
+    assert.deepEqual(Object.keys(merged.draws).sort(), Object.keys(minhNgoc).sort());
+    assert.deepEqual([merged.conflicts, merged.oneSite, merged.unsettled], [[], [], false]);
+  };
+  same("south", "page-xsmn-22-12-2026.html", "mien-nam-xsmn.rss", mn, "2026-12-22");
+  same("south", "page-xsmn-20-12-2026.html", "mien-nam-xsmn.rss", mn, "2026-12-20");
+  same("central", "page-xsmt-20-12-2026.html", "mien-trung-xsmt.rss", trung, "2026-12-20");
+  same("north", "page-xsmb-20-12-2026.html", "mien-bac-xsmb.rss", bac, "2026-12-16");
+});
+
+test("Two websites: a disagreement is never used, a single one is flagged", () => {
+  const t = ticket("Bến Tre 111395 22/12");
+  const check = (minhNgoc: typeof south.draws, page: typeof south.draws) =>
+    checkTraditional(t, mergeDraws({ minhNgoc, page, feed: {} }, "south"));
+  const other = structuredClone(south.draws);
+  other.bentre.levels["7"] = ["999"];
+  assert.equal(check(other, south.draws).status, "pending");
+  const flag = /Only one results site had these/;
+  const both = buildReport([{ ticket: t, outcome: check(south.draws, south.draws) }]);
+  assert.match(both, /YOU WON/);
+  assert.doesNotMatch(both, flag);
+  for (const one of [check(south.draws, {}), check({}, south.draws)]) {
+    const report = buildReport([{ ticket: t, outcome: one }]);
+    assert.match(report, /YOU WON/);
+    assert.match(report, flag);
+  }
+  // Serial codes that differ are dropped, so the owner is told to check the code by hand.
+  const north = parseMinhNgoc(read("minhngoc-mien-bac-22-12-2026.html"), "north", "2026-12-22");
+  assert.ok(north.north.codes!.length > 0);
+  const wrong = { north: { ...north.north, codes: ["99"] } };
+  assert.deepEqual(mergeDraws({ minhNgoc: north, page: wrong, feed: {} }, "north").draws.north.codes, []);
+});

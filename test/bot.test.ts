@@ -1,0 +1,165 @@
+// Whole conversations with fake services and the saved result pages. Run: node --test test/*.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { eveningCheck, handleMessage, type Row, type Services } from "../agent/bot.ts";
+import type { PhotoItem } from "../lib/photos.ts";
+
+const page = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
+const sites = async (url: string) =>
+  url.includes("minhngoc") && url.includes("mien-nam/22-12-2026") ? page("minhngoc-mien-nam-22-12-2026.html")
+  : url.endsWith("xsmn/ngay-22-12-2026") ? page("page-xsmn-22-12-2026.html")
+  : url.includes("mien-nam-xsmn.rss") ? page("mien-nam-xsmn.rss")
+  : "";
+
+const item = (numbers: string, draw_date: string): PhotoItem => ({ game: "province", province: "Bến Tre", numbers, code: "", draw_date });
+const WIN = item("776550", "22/12/2026");
+const LOSS = item("111111", "22/12/2026");
+const FUTURE = item("222222", "29/12/2026");
+
+function world(items: PhotoItem[] = [], nowUtc = "2026-12-23T03:00:00Z") {
+  const rows = new Map<string, Row>();
+  const reads = new Map<string, PhotoItem[]>();
+  const w = {
+    rows, sent: [] as string[], log: [] as string[], aiCalls: 0, now: nowUtc, sitesUp: true, failUpdates: false, failSend: false,
+    statuses: () => [...rows.values()].map((r) => `${r.ticket.numbers} ${r.status}`).sort(),
+  };
+  const services: Services = {
+    store: {
+      open: async () => [...rows.values()].filter((r) => ["confirm", "waiting", "waiting-photo"].includes(r.status)),
+      add: async (more) => more.forEach((r) => rows.set(r.id, r)),
+      update: async (row, status, result) => {
+        if (w.failUpdates) throw new Error("database busy");
+        w.log.push("update");
+        rows.set(row.id, { ...row, status, result });
+      },
+      remove: async (row) => { w.log.push("remove"); rows.delete(row.id); },
+      photoRead: async (id) => reads.get(id) ?? null,
+      keepPhotoRead: async (id, found) => void reads.set(id, found),
+    },
+    readPhoto: async () => (w.aiCalls++, items),
+    send: async (text) => {
+      if (w.failSend) throw new Error("Telegram down");
+      w.log.push("send");
+      w.sent.push(text);
+    },
+    download: async (url) => (w.sitesUp ? sites(url) : ""),
+    now: () => new Date(w.now),
+  };
+  return { w, services };
+}
+const photo = { photo: [{ file_id: "small" }, { file_id: "large" }] };
+
+test("Photo with several tickets, then yes: only the win and the open ticket are kept", async () => {
+  const { w, services } = world([WIN, LOSS, FUTURE]);
+  await handleMessage("1", photo, services);
+  assert.deepEqual(w.statuses(), ["222222 confirm", "776550 confirm"]);
+  assert.match(w.sent[0], /YOU WON/);
+  assert.match(w.sent[0], /111111/); // the loss is shown but not saved
+  assert.match(w.sent[0], /Reply "yes"/);
+  await handleMessage("2", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting-photo", "776550 won"]);
+});
+
+test("No: everything from the photo is dropped", async () => {
+  const { w, services } = world([WIN, FUTURE]);
+  await handleMessage("1", photo, services);
+  await handleMessage("2", { text: "no" }, services);
+  assert.deepEqual(w.statuses(), []);
+  assert.match(w.sent[1], /Dropped/);
+});
+
+test("Only losing tickets: nothing saved, nothing asked", async () => {
+  const { w, services } = world([LOSS]);
+  await handleMessage("1", photo, services);
+  assert.deepEqual(w.statuses(), []);
+  assert.doesNotMatch(w.sent[0], /Reply "yes"/);
+});
+
+test("The same photo message delivered twice is read and saved once", async () => {
+  const { w, services } = world([WIN]);
+  w.failSend = true;
+  await assert.rejects(handleMessage("1", photo, services));
+  w.failSend = false;
+  await handleMessage("1", photo, services);
+  assert.equal(w.aiCalls, 1);
+  assert.equal(w.rows.size, 1);
+});
+
+test("Result sites down: held as open, never called lost", async () => {
+  const { w, services } = world([LOSS]);
+  w.sitesUp = false;
+  await handleMessage("1", photo, services);
+  assert.deepEqual(w.statuses(), ["111111 confirm"]);
+  assert.doesNotMatch(w.sent[0], /No prize/);
+});
+
+test("Yes with a database problem: says so and keeps the ticket for another yes", async () => {
+  const { w, services } = world([WIN]);
+  await handleMessage("1", photo, services);
+  w.failUpdates = true;
+  await handleMessage("2", { text: "yes" }, services);
+  assert.match(w.sent[1], /reply "yes" again/);
+  assert.doesNotMatch(w.sent[1], /Win saved/);
+  assert.deepEqual(w.statuses(), ["776550 confirm"]);
+});
+
+test("Pictures sent as a file work, other files are refused", async () => {
+  const { w, services } = world([WIN]);
+  await handleMessage("1", { document: { file_id: "f", mime_type: "image/png" } }, services);
+  assert.equal(w.aiCalls, 1);
+  await handleMessage("2", { document: { file_id: "f", mime_type: "application/pdf" } }, services);
+  assert.equal(w.aiCalls, 1);
+  assert.match(w.sent[1], /only read pictures/);
+});
+
+test("More than 50 tickets: the owner is told", async () => {
+  const { w, services } = world(Array.from({ length: 52 }, () => FUTURE));
+  await handleMessage("1", photo, services);
+  assert.equal(w.rows.size, 50);
+  assert.match(w.sent[0], /only 50 of 52/);
+});
+
+test("Typed tickets are all kept with their result; unreadable text gets help", async () => {
+  const { w, services } = world();
+  await handleMessage("1", { text: "Bến Tre 776550 22/12\nBến Tre 111111 22/12\nBến Tre 222222 29/12\nhello" }, services);
+  assert.deepEqual(w.statuses(), ["111111 lost", "222222 waiting", "776550 won"]);
+  assert.match(w.sent[0], /Not saved:\n• hello/);
+  await handleMessage("2", { text: "/start" }, services);
+  assert.match(w.sent[1], /one ticket per line/);
+});
+
+test("Evening: reports before deleting, deletes photo losses, keeps typed losses", async () => {
+  const { w, services } = world([WIN, LOSS], "2026-12-22T03:00:00Z");
+  await handleMessage("1", photo, services);
+  await handleMessage("2", { text: "yes" }, services);
+  await handleMessage("3", { text: "Bến Tre 333333 22/12" }, services);
+  w.now = "2026-12-22T12:30:00Z"; // 19:30 in Vietnam
+  w.log.length = 0;
+  await eveningCheck(false, services);
+  assert.deepEqual(w.statuses(), ["333333 lost", "776550 won"]);
+  assert.equal(w.log[0], "send");
+  assert.equal(w.sent.length, 4);
+  await eveningCheck(true, services);
+  assert.equal(w.sent.length, 4); // nothing left to report
+});
+
+test("Evening with late results: quiet until the last run, ticket stays open", async () => {
+  const { w, services } = world([FUTURE], "2026-12-22T03:00:00Z");
+  await handleMessage("1", { text: "Bến Tre 333333 22/12" }, services);
+  w.now = "2026-12-22T12:30:00Z";
+  w.sitesUp = false;
+  await eveningCheck(false, services);
+  assert.equal(w.sent.length, 1);
+  await eveningCheck(true, services);
+  assert.match(w.sent[1], /No result yet/);
+  assert.deepEqual(w.statuses(), ["333333 waiting"]);
+});
+
+test("Evening: unanswered photo tickets are mentioned on the last run", async () => {
+  const { w, services } = world([LOSS], "2026-12-22T03:00:00Z");
+  await handleMessage("1", photo, services);
+  w.now = "2026-12-22T14:30:00Z";
+  await eveningCheck(true, services);
+  assert.match(w.sent[1], /still waiting for your "yes" or "no"/);
+});

@@ -1,0 +1,65 @@
+# Lottery Agent
+
+[![CI/CD](https://github.com/datphuocnguyen04/lottery-agent/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/datphuocnguyen04/lottery-agent/actions/workflows/ci-cd.yml)
+
+A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or more tickets and it reads them, checks the prizes and keeps the winners.
+
+- **Photos:** Google Gemini reads every ticket in the picture. Finished draws are checked at once.
+- **Typed tickets:** one per line, such as `Bến Tre 776550 22/12` or `Mega 8 13 16 33 36 43 20/12`.
+- **Evening check:** tickets waiting for a draw are checked at 19:30, 20:30 and 21:30, Vietnam time.
+- **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
+
+Results come from unofficial websites, and AI can misread a digit. Check a ticket yourself before you throw it away.
+
+## Architecture
+
+![AWS architecture](docs/aws-architecture-diagram.png)
+
+[SVG](docs/aws-architecture-diagram.svg) · [editable draw.io file](docs/aws-architecture-diagram.drawio)
+
+1. Telegram sends each message to API Gateway, which puts it in a queue and answers at once.
+2. The Lambda function takes messages one at a time, opens the photo and asks Gemini to read it.
+3. It compares the tickets with two results websites and replies.
+4. After you answer "yes", wins and tickets waiting for a draw are saved in DynamoDB.
+
+## Develop
+
+Needs Node.js 24.
+
+```
+npm ci
+npm test          # tests, with fake Telegram, Gemini and database
+npm run check     # type check
+npm run build     # bundle to dist/index.mjs
+```
+
+Or with only Docker:
+
+```
+docker build --target check .                      # type check and tests
+docker build --target bundle --output dist .       # build the bundle
+docker build -t lottery-agent .                    # the agent as AWS Lambda runs it
+```
+
+## CI/CD
+
+![CI/CD](docs/ci-cd-diagram.png)
+
+[SVG](docs/ci-cd-diagram.svg) · [editable draw.io file](docs/ci-cd-diagram.drawio)
+
+Every push and pull request is tested. A push to `main` that passes is deployed to AWS, and the live bot is checked afterwards. GitHub signs in to AWS with a short-lived token, so no AWS key is stored.
+
+The workflow needs three repository secrets:
+
+| Secret | Value |
+|---|---|
+| `AWS_DEPLOY_ROLE` | ARN of the role GitHub signs in to |
+| `AWS_STACK_ROLE` | ARN of the role CloudFormation uses |
+| `CODE_BUCKET` | S3 bucket for the built code |
+
+## First setup in AWS
+
+1. Store three `SecureString` entries in Parameter Store: `/lottery-agent/telegram-bot-token`, `/lottery-agent/gemini-api-key` and `/lottery-agent/webhook-secret` (a long random text of letters and digits).
+2. Create the code bucket and the two roles.
+3. Create the `lottery-agent` stack from [`infra/template.yaml`](infra/template.yaml). `OwnerChatId` is the only Telegram chat the bot answers.
+4. Invoke the function with `{"setup":"connect"}` to connect the Telegram bot.
