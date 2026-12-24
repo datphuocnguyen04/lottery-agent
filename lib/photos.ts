@@ -1,7 +1,7 @@
 // Turns what the AI read from a ticket photo into tickets. Pure: no network, no clock.
 // Every ticket goes through parseTicketLine, so a photo passes the same checks as typed text.
 import { buildReport, type Outcome } from "./results.ts";
-import { describeTicket, parseTicketLine, type Ticket } from "./tickets.ts";
+import { describeLot, describeTicket, parseTicketLine, type Lot, type Ticket } from "./tickets.ts";
 
 export type PhotoItem = { game?: unknown; province?: unknown; numbers?: unknown; code?: unknown; draw_date?: unknown };
 
@@ -46,21 +46,23 @@ export function answerOf(message: string): "yes" | "no" | null {
 }
 
 /** outcome is null while the draw has not been held yet. */
-export type Checked = { ticket: Ticket; outcome: Outcome | null };
-/** A stored photo ticket waiting for "yes" or "no". result is "" until it has won. */
-export type Held = { ticket: Ticket; result: string };
+export type Checked = Lot & { outcome: Outcome | null };
+/** result is "" until the draw. It describes one ticket, whatever the quantity. */
+export type Held = Lot & { result: string };
+/** saved: how many of the same ticket were saved before. */
+export type HeldAgain = Held & { saved: number };
 
 /** Only wins and open tickets may be stored. Losing tickets are shown in the report and forgotten. */
 export function sortPhotoTickets(checked: Checked[]): { held: Held[]; report: string } {
   const held: Held[] = [];
-  const settled: { ticket: Ticket; outcome: Outcome }[] = [];
-  for (const { ticket, outcome } of checked) {
+  const settled: (Lot & { outcome: Outcome })[] = [];
+  for (const { ticket, quantity, outcome } of checked) {
     if (outcome === null || outcome.status === "pending") {
-      held.push({ ticket, result: "" });
+      held.push({ ticket, quantity, result: "" });
       continue;
     }
-    settled.push({ ticket, outcome });
-    if (outcome.status === "won") held.push({ ticket, result: buildReport([{ ticket, outcome }]) });
+    settled.push({ ticket, quantity, outcome });
+    if (outcome.status === "won") held.push({ ticket, quantity, result: buildReport([{ ticket, quantity: 1, outcome }]) });
   }
   const notStored = settled.some((s) => s.outcome.status !== "won");
   const report = [
@@ -70,14 +72,17 @@ export function sortPhotoTickets(checked: Checked[]): { held: Held[]; report: st
   return { held, report: report.filter(Boolean).join("\n\n") };
 }
 
-const heldLists = (held: Held[], openTitle: string): string[] => {
-  const list = (title: string, some: Held[]) =>
-    some.length > 0 ? [[title, ...some.map((h) => `• ${describeTicket(h.ticket)}`)].join("\n")] : [];
+export const describeAgain = ({ ticket, quantity, saved }: HeldAgain) =>
+  saved === 0 ? describeLot({ ticket, quantity }) : `${describeTicket(ticket)} (×${quantity} more, ×${quantity + saved} in total)`;
+
+const heldLists = (held: HeldAgain[], openTitle: string): string[] => {
+  const list = (title: string, some: HeldAgain[]) =>
+    some.length > 0 ? [[title, ...some.map((h) => `• ${describeAgain(h)}`)].join("\n")] : [];
   return [...list("🎉 Won:", held.filter((h) => h.result)), ...list(openTitle, held.filter((h) => !h.result))];
 };
 
 /** Lists every unconfirmed ticket, so "yes" always means exactly the newest list. */
-export function confirmMessage(held: Held[]): string {
+export function confirmMessage(held: HeldAgain[]): string {
   return [
     "📷 Not saved yet. Please compare every digit with the ticket:",
     ...heldLists(held, "⏳ No result yet:"),
@@ -86,6 +91,6 @@ export function confirmMessage(held: Held[]): string {
 }
 
 /** Added to the evening report: unconfirmed tickets are not checked, so the owner must hear about them. */
-export function reminder(held: Held[]): string {
+export function reminder(held: HeldAgain[]): string {
   return ['⚠️ Not saved, still waiting for your "yes" or "no":', ...heldLists(held, "⏳ Not checked:")].join("\n\n");
 }

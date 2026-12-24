@@ -16,6 +16,9 @@ export type Ticket = {
   drawDate: string;
 };
 
+/** Identical tickets, counted. */
+export type Lot = { ticket: Ticket; quantity: number };
+
 const PROVINCES: Record<string, { name: string; region: "central" | "south"; aliases?: string[] }> = {
   angiang: { name: "An Giang", region: "south" },
   baclieu: { name: "Bạc Liêu", region: "south" },
@@ -128,10 +131,22 @@ export const HELP = [
   "Miền Bắc 47422 mã 8 22/12",
   "Mega 8 13 16 33 36 43 20/12",
   "Power 5 18 19 21 44 45 22/12",
-  "No date means today.",
+  "No date means today. For several identical tickets, add x2, x3...",
 ].join("\n");
 
-type Parsed = { ticket: Ticket } | { error: string };
+/** The same for identical tickets only, so each ticket is saved once, with a quantity. */
+export const ticketId = (t: Ticket) => [t.game, t.province, t.numbers, t.code, t.drawDate].join("|");
+
+export function combine(lots: Lot[]): Lot[] {
+  const byId = new Map<string, Lot>();
+  for (const { ticket, quantity } of lots) {
+    const id = ticketId(ticket);
+    byId.set(id, { ticket, quantity: quantity + (byId.get(id)?.quantity ?? 0) });
+  }
+  return [...byId.values()];
+}
+
+type Parsed = Lot | { error: string };
 
 export function parseTicketLine(line: string, today: string): Parsed {
   let rest = " " + plain(line).trim() + " ";
@@ -143,13 +158,22 @@ export function parseTicketLine(line: string, today: string): Parsed {
     return " ";
   });
 
+  let quantity = 1;
+  rest = rest.replace(/\s[x×]\s*(\d{1,3})(?=\s)/, (_all, count) => {
+    quantity = Number(count);
+    return " ";
+  });
+  if (quantity === 0) return { error: "the quantity must be at least 1" };
+
   const dated = takeDate(rest, today);
   if ("error" in dated) return dated;
-  return vietlott ? parseVietlottTicket(vietlott, dated) : parseTraditionalTicket(dated);
+  const parsed = vietlott ? parseVietlottTicket(vietlott, dated) : parseTraditionalTicket(dated);
+  return "error" in parsed ? parsed : { ...parsed, quantity };
 }
 
 /** The draw date, and the text that is left without it. No date means today. */
 type Dated = { drawDate: string; rest: string };
+type ParsedTicket = { ticket: Ticket } | { error: string };
 
 function takeDate(line: string, today: string): Dated | { error: string } {
   const dates = [...line.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g)];
@@ -167,7 +191,7 @@ function takeDate(line: string, today: string): Dated | { error: string } {
   return { drawDate, rest };
 }
 
-function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): Parsed {
+function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): ParsedTicket {
   if (/[a-z]/.test(rest)) return { error: "I could not read this ticket" };
   const { picks: count, max, drawDays, dayNames } = VIETLOTT_RULES[game];
   const picks = (rest.match(/\d+/g) ?? []).map(Number);
@@ -181,7 +205,7 @@ function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): Par
   return { ticket: { game, province: "", numbers: picks.join(" "), code: "", drawDate } };
 }
 
-function parseTraditionalTicket({ drawDate, rest }: Dated): Parsed {
+function parseTraditionalTicket({ drawDate, rest }: Dated): ParsedTicket {
   let code = "";
   const withoutCode = rest.replace(/\b(?:ma|ky hieu|kh)\s*:?\s*(\d{1,2})\s*[a-z]{0,2}(?=\s)/, (_all, c) => {
     code = String(Number(c));
@@ -215,3 +239,5 @@ export function describeTicket(t: Ticket): string {
     t.game === "north" ? "Miền Bắc" : t.game === "mega" ? "Mega 6/45" : t.game === "power" ? "Power 6/55" : PROVINCES[t.province].name;
   return `${place} ${t.numbers}${t.code ? ` mã ${t.code}` : ""}, ${shortDate(t.drawDate)}`;
 }
+
+export const describeLot = ({ ticket, quantity }: Lot) => describeTicket(ticket) + (quantity > 1 ? ` (×${quantity})` : "");

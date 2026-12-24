@@ -1,5 +1,5 @@
 // Reads results and decides prizes. Pure: no network, no clock.
-import { describeTicket, makeDate, plain, provinceKey, type Region, type Ticket } from "./tickets.ts";
+import { describeLot, makeDate, plain, provinceKey, type Lot, type Region, type Ticket } from "./tickets.ts";
 
 export type Prize = { name: string; amount: number | null; note?: string };
 
@@ -307,28 +307,33 @@ export function checkVietlott(t: Ticket, draws: VietlottDraw[]): Outcome {
 
 export const money = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",") + " VND";
 
-export function buildReport(items: { ticket: Ticket; outcome: Outcome }[]): string {
+export function buildReport(items: (Lot & { outcome: Outcome })[]): string {
   const lines: string[] = [];
   const pick = (status: Outcome["status"]) => items.filter((i) => i.outcome.status === status);
 
   const won = pick("won");
   if (won.length > 0) {
-    lines.push(won.length === 1 ? "🎉 YOU WON" : `🎉 YOU WON on ${won.length} tickets`);
-    for (const { ticket, outcome: o } of won) {
+    const count = won.reduce((sum, { quantity }) => sum + quantity, 0);
+    lines.push(count === 1 ? "🎉 YOU WON" : `🎉 YOU WON on ${count} tickets`);
+    for (const { ticket, quantity, outcome: o } of won) {
       if (o.status !== "won") continue;
-      lines.push("", describeTicket(ticket));
+      lines.push("", describeLot({ ticket, quantity }));
       for (const p of o.prizes) {
         lines.push(`• ${p.name}${p.amount !== null ? `: ${money(p.amount)}` : ""}${p.note ? ` (${p.note})` : ""}`);
       }
-      if (o.prizes.filter((p) => p.amount !== null).length > 1) lines.push(`Total: ${money(o.total)}`);
+      const known = o.prizes.filter((p) => p.amount !== null).length;
+      if (known > 0 && quantity > 1) {
+        const rest = known < o.prizes.length ? ", plus the prize without a fixed amount" : "";
+        lines.push(`Total for ${quantity} tickets: ${money(o.total * quantity)}${rest}`);
+      } else if (known > 1) lines.push(`Total: ${money(o.total)}`);
     }
-    lines.push("", "Before tax, for a 10,000 VND ticket. Confirm with the lottery company before you claim.");
+    lines.push("", "Prizes are for each 10,000 VND ticket, before tax. Confirm with the lottery company before you claim.");
   }
 
   const section = (title: string, list: typeof items, extra: (o: Outcome) => string = () => "") => {
     if (list.length === 0) return;
     if (lines.length > 0) lines.push("");
-    lines.push(title, ...list.map((i) => `• ${describeTicket(i.ticket)}${extra(i.outcome)}`));
+    lines.push(title, ...list.map((i) => `• ${describeLot(i)}${extra(i.outcome)}`));
   };
   section("No prize:", pick("lost"));
   section("No draw found for that place and date. Please check the ticket and send it again:", pick("no-draw"));

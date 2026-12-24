@@ -155,8 +155,8 @@ test("Ticket messages", () => {
 });
 
 test("Report wording and Vietnam date", () => {
-  const items = ["Bến Tre 776550 22/12", "Bến Tre 111111 22/12"].map((l) => ({ ticket: ticket(l), outcome: checkTraditional(ticket(l), south) }));
-  items.push({ ticket: ticket("Bến Tre 222222 29/12"), outcome: { status: "pending", reason: "results not published yet" } });
+  const items = ["Bến Tre 776550 22/12", "Bến Tre 111111 22/12"].map((l) => ({ ticket: ticket(l), quantity: 1, outcome: checkTraditional(ticket(l), south) }));
+  items.push({ ticket: ticket("Bến Tre 222222 29/12"), quantity: 1, outcome: { status: "pending", reason: "results not published yet" } });
   const text = buildReport(items);
   assert.match(text, /YOU WON\n\nBến Tre 776550, 22\/12\/2026\n• Special prize \(Đặc biệt\): 2,000,000,000 VND/);
   assert.match(text, /No prize:\n• Bến Tre 111111/);
@@ -192,11 +192,11 @@ test("Two websites: a disagreement is never used, a single one is flagged", () =
   other.bentre.levels["7"] = ["999"];
   assert.equal(check(other, south.draws).status, "pending");
   const flag = /Only one results site had these/;
-  const both = buildReport([{ ticket: t, outcome: check(south.draws, south.draws) }]);
+  const both = buildReport([{ ticket: t, quantity: 1, outcome: check(south.draws, south.draws) }]);
   assert.match(both, /YOU WON/);
   assert.doesNotMatch(both, flag);
   for (const one of [check(south.draws, {}), check({}, south.draws)]) {
-    const report = buildReport([{ ticket: t, outcome: one }]);
+    const report = buildReport([{ ticket: t, quantity: 1, outcome: one }]);
     assert.match(report, /YOU WON/);
     assert.match(report, flag);
   }
@@ -205,4 +205,26 @@ test("Two websites: a disagreement is never used, a single one is flagged", () =
   assert.ok(north.north.codes!.length > 0);
   const wrong = { north: { ...north.north, codes: ["99"] } };
   assert.deepEqual(mergeDraws({ minhNgoc: north, page: wrong, feed: {} }, "north").draws.north.codes, []);
+});
+
+test("Quantity: typed as x2, never mixed up with ticket numbers or dates", () => {
+  const quantity = (line: string) => {
+    const r = parseTicketLine(line, TODAY);
+    return "error" in r ? r.error : `${r.ticket.numbers} ×${r.quantity}`;
+  };
+  assert.equal(quantity("Bến Tre 776550 22/12"), "776550 ×1");
+  assert.equal(quantity("Bến Tre 776550 22/12 x2"), "776550 ×2");
+  assert.equal(quantity("Bến Tre 776550 ×3 22/12"), "776550 ×3");
+  assert.equal(quantity("Bến Tre 776550 22/12 X 10"), "776550 ×10");
+  assert.equal(quantity("Mega 8 13 16 33 36 43 20/12 x2"), "8 13 16 33 36 43 ×2");
+  assert.equal(quantity("Miền Bắc 47422 mã 8 22/12 x2"), "47422 ×2");
+  assert.match(quantity("Bến Tre 776550 22/12 x0"), /at least 1/);
+  assert.match(quantity("Bến Tre 776550 22/12 x5000"), /more than one number/);
+});
+
+test("Quantity: the report multiplies the prize", () => {
+  const t = ticket("Bến Tre 111161 22/12");
+  const report = buildReport([{ ticket: t, quantity: 3, outcome: checkTraditional(t, south) }]);
+  assert.match(report, /YOU WON on 3 tickets\n\nBến Tre 111161, 22\/12\/2026 \(×3\)/);
+  assert.match(report, /: 100,000 VND\nTotal for 3 tickets: 300,000 VND/);
 });

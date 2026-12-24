@@ -10,6 +10,7 @@ A private Telegram bot for Vietnamese lottery tickets. The owner sends a photo o
 npm test                                                       # all tests
 node --test test/bot.test.ts                                   # one file
 node --test --test-name-pattern="Dates are read" test/photos.test.ts   # one test
+DYNAMODB_ENDPOINT=http://localhost:8000 node --test test/store.test.ts  # storage tests on amazon/dynamodb-local too
 npm run check                                                  # type check
 npm run build                                                  # bundle to dist/index.mjs
 npm run local                                                  # run without AWS, with settings from .env
@@ -38,7 +39,8 @@ EventBridge Scheduler (19:30, 20:30, 21:30 Vietnam time) ─────↗
 - **Photo tickets and typed tickets are stored differently.** Photo tickets are held as `confirm` until the owner says "yes", then become `won` or `waiting-photo`, and are deleted if they don't win. Typed tickets are all kept, with their result.
 - **What Gemini returns goes through `parseTicketLine`,** so photos pass the same checks as typed text. Unlike typed tickets, a photo without a readable date is refused, not assumed to be today.
 - **Send before deleting.** Results are sent to the owner before losing tickets are removed, so a failure can repeat a message but never hide a result.
-- **Messages can arrive twice.** Row ids come from Telegram's `update_id`, and what Gemini read is kept for a day, so a retry saves nothing twice and doesn't pay for the photo again.
+- **A ticket is saved once, with a quantity** (`ticketId` in `lib/tickets.ts`). Later messages add to it, so every store change must be all-or-nothing and count once: held photo rows are deleted in the same transaction that adds their quantity, and typed messages leave a marker for a day. Rows without a quantity, from before 24/12/2026, count as one.
+- **Messages can arrive twice.** Held rows and markers are named after Telegram's `update_id`, and what Gemini read is kept for a day, so a retry saves nothing twice and doesn't pay for the photo again.
 - **Open and finished tickets have different DynamoDB keys** (`group` = `open` or `done`), so a status change can mean moving the row (`agent/store.ts`).
 - **The queue's `MessageGroupId` is Telegram's secret header.** API Gateway copies it there and the handler compares it. Don't change it to a fixed value: that check is what proves a message came from Telegram.
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.
