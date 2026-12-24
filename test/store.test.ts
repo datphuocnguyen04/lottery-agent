@@ -144,6 +144,17 @@ for (const [name, create] of Object.entries(stores)) {
     await people.add(lan); // the first message, delivered again
     assert.deepEqual([await people.find("22"), await people.list()], [{ ...lan, access: "blocked" }, [{ ...lan, access: "blocked" }]]);
   });
+
+  test(`${name}: each person's settings are kept, without letting anybody in`, async () => {
+    const { people } = await create();
+    assert.deepEqual(await people.settings("22"), {});
+    await people.saveSettings("22", { language: "vi" });
+    await people.saveSettings("1", { language: "en" });
+    await people.saveSettings("22", {});
+    assert.deepEqual([await people.settings("22"), await people.settings("1")], [{ language: "vi" }, { language: "en" }]);
+    await people.saveSettings("22", { language: "en" });
+    assert.deepEqual([await people.settings("22"), await people.list(), await people.find("22")], [{ language: "en" }, [], null]);
+  });
 }
 
 test("DynamoDB: a ticket saved before quantities existed counts as one", { skip: !client }, async () => {

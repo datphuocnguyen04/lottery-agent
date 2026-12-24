@@ -65,7 +65,7 @@ function loop(t: Parameters<typeof place>[0], updates: object[], ownerChatId = "
   const world = {
     ownerChatId, ticketsOf, people: filePeople(path),
     readPhoto: async () => { throw new Error("Gemini busy"); }, download: async () => "",
-    send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), now: () => NOW,
+    send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), setMenu: async () => {}, now: () => NOW,
   };
   const bot = { call: async (_: string, body: object) => (asked.push(body), updates.splice(0) as never) };
   return { world, store: ticketsOf(ownerChatId), sent, asked, pauses, round: localBot({ bot, world, pause: async (ms) => pauses.push(ms) }) };

@@ -1,4 +1,6 @@
 // Telegram calls. The bot token is part of every address, so no address or raw error may leave this file.
+import type { MenuEntry } from "./guide.ts";
+import type { MenuOwner } from "./people.ts";
 
 const MAX_TEXT = 4000; // Telegram allows 4096
 
@@ -65,6 +67,11 @@ export function telegram(token: string, request: typeof fetch = fetch, pause = (
       for (const part of splitText(text)) {
         await call("sendMessage", { chat_id: chatId, text: part, link_preview_options: { is_disabled: true } });
       }
+    },
+    /** Telegram looks for the person's own menu first, then for the one of their app's language, then for the rest. */
+    async setMenu(commands: MenuEntry[], owner: MenuOwner): Promise<void> {
+      const whose = "chat" in owner ? { scope: { type: "chat", chat_id: owner.chat } } : { language_code: owner.appLanguage };
+      await call("setMyCommands", { commands, ...whose });
     },
     async openFile(fileId: string): Promise<{ data: Buffer; type: string }> {
       const file = await call<{ file_path?: string }>("getFile", { file_id: fileId });

@@ -8,6 +8,7 @@ import { regionSources, vietlottList } from "./sources.ts";
 import { isVietlott, type Region, type Ticket, type VietlottGame } from "./tickets.ts";
 
 const VIETLOTT_TAIL_BYTES = 6000;
+const NO_ANSWER = "no result site answered";
 /** Vietnam time, when the first evening check runs. The last draws, North and Vietlott, start after 18:00. */
 export const RESULTS_OUT_AT = "19:00";
 
@@ -32,7 +33,7 @@ export async function lookup(tickets: Ticket[], download: Download): Promise<Out
       }
     }),
   );
-  return tickets.map((t) => checks.get(groupKey(t))?.(t) ?? { status: "pending", reason: "I could not reach the results" });
+  return tickets.map((t) => checks.get(groupKey(t))?.(t) ?? { status: "pending", reason: "unreachable" });
 }
 
 /** Tickets with the same key are checked with the same downloads. */
@@ -41,6 +42,7 @@ const groupKey = ({ game, drawDate }: Ticket) => (isVietlott(game) ? game : `${g
 async function vietlottCheck(game: VietlottGame, download: Download): Promise<Check> {
   // The end of the file holds several months of draws. "identity" is needed: a cut gzip file can't be read.
   const text = await download(vietlottList(game), { Range: `bytes=-${VIETLOTT_TAIL_BYTES}`, "Accept-Encoding": "identity" });
+  if (!text) throw new Error(NO_ANSWER);
   const draws = parseVietlott(text, game);
   return (ticket) => checkVietlott(ticket, draws);
 }
@@ -48,6 +50,7 @@ async function vietlottCheck(game: VietlottGame, download: Download): Promise<Ch
 async function traditionalCheck(region: Region, drawDate: string, download: Download): Promise<Check> {
   const urls = regionSources(region, drawDate);
   const [minhNgoc, page, feed] = await Promise.all([download(urls.minhNgoc), download(urls.page), download(urls.feed)]);
+  if (!minhNgoc && !page && !feed) throw new Error(NO_ANSWER);
   const sources = {
     minhNgoc: parseMinhNgoc(minhNgoc, region, drawDate),
     page: parsePage(page, region, drawDate),

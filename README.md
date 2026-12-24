@@ -14,6 +14,7 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 - **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
 - **Other people:** you decide who else may use your bot. Everybody has their own tickets and results.
 - **Guide:** Start shows a welcome, and Telegram's Menu button explains photos, typing and results.
+- **Languages:** Vietnamese and English. The bot starts in the language of your Telegram app, and `/vi` or `/en` changes it. Everybody has their own.
 
 Results come from unofficial websites, and AI can misread a digit. So every result comes with links to check it again: do that before you throw a ticket away.
 
@@ -26,7 +27,7 @@ Results come from unofficial websites, and AI can misread a digit. So every resu
 1. Telegram sends each message to API Gateway, which puts it in a queue and answers at once.
 2. The Lambda function takes each person's messages one at a time, opens the photo and asks Gemini to read it.
 3. It compares the tickets with two results websites and replies.
-4. After you answer "yes", wins and tickets waiting for a draw are saved in DynamoDB.
+4. After you answer "yes" (or "có"), wins and tickets waiting for a draw are saved in DynamoDB.
 
 ## Let other people use your bot
 

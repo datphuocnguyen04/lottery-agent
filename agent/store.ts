@@ -1,6 +1,6 @@
 // Tickets and people in one DynamoDB table. The first part of every key is the group.
 //   Tickets of the owner: open, done, typed, photo. Of anyone else the same, with their chat ID in front: 123#open.
-//   Everyone who has asked to use the bot: people.
+//   Everyone who has asked to use the bot: people. What the bot remembers about them and the owner: settings.
 // Open and finished tickets live under two keys, so finding the open ones stays cheap however many finished
 // tickets there are, and always sees the newest changes.
 // DynamoDB deletes a row by itself after its expiresAt, but may take a few days for it.
@@ -15,6 +15,7 @@ import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86400;
 const PEOPLE = "people";
+const SETTINGS = "settings";
 const statusGroup = (status: Status) => (isOpen(status) ? "open" : "done");
 const tomorrow = () => Math.floor(Date.now() / 1000) + ONE_DAY;
 const timestamp = () => new Date().toISOString();
@@ -174,6 +175,23 @@ export function dynamoPeople(table: string, db: DynamoDBDocumentClient): People 
         ),
       );
       return changed?.Attributes ? personIn(changed.Attributes) : null;
+    },
+    async settings(chat) {
+      const found = await db.send(new GetCommand({ TableName: table, Key: { group: SETTINGS, id: chat }, ConsistentRead: true }));
+      const { group, id, changedAt, ...settings } = found.Item ?? {};
+      return settings;
+    },
+    async saveSettings(chat, changes) {
+      const fields = Object.entries({ ...changes, changedAt: timestamp() });
+      await db.send(
+        new UpdateCommand({
+          TableName: table,
+          Key: { group: SETTINGS, id: chat },
+          UpdateExpression: `SET ${fields.map(([name]) => `#${name} = :${name}`).join(", ")}`,
+          ExpressionAttributeNames: Object.fromEntries(fields.map(([name]) => [`#${name}`, name])),
+          ExpressionAttributeValues: Object.fromEntries(fields.map(([name, value]) => [`:${name}`, value])),
+        }),
+      );
     },
   };
 }

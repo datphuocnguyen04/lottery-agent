@@ -6,23 +6,25 @@ import { readFileSync } from "node:fs";
 import {
   buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
 } from "../lib/results.ts";
+import { TEXTS } from "../lib/texts/index.ts";
 import {
-  describeLot, HELP, keepUntil, parseTicketLine, parseTypedLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket,
+  describeLot, keepUntil, parseTicketLine, parseTypedLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket,
 } from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const TODAY = "2026-12-23";
+const { en, vi } = TEXTS;
 const south = { draws: parseRss(read("mien-nam-xsmn.rss"), "south", "2026-12-22"), conflicts: [], oneSite: [], unsettled: false };
 const north = { draws: parseRss(read("mien-bac-xsmb.rss"), "north", "2026-12-22"), conflicts: [], oneSite: [], unsettled: false };
 
 const ticket = (line: string): Ticket => {
   const r = parseTicketLine(line, TODAY);
-  if ("error" in r) throw new Error(`${line}: ${r.error}`);
+  if ("error" in r) throw new Error(`${line}: ${r.error(en)}`);
   return r.ticket;
 };
 /** What a typed line is read as: one short text per ticket or mistake. */
 const typed = (line: string) =>
-  parseTypedLine(line, TODAY).map(({ text, parsed }) => ("error" in parsed ? `${text}: ${parsed.error}` : describeLot(parsed)));
+  parseTypedLine(line, TODAY).map(({ text, parsed }) => ("error" in parsed ? `${text}: ${parsed.error(en)}` : describeLot(parsed)));
 const amounts = (o: Outcome) => (o.status === "won" ? o.prizes.map((p) => p.amount) : o.status);
 const bt = (n: string) => amounts(checkTraditional(ticket(`Bến Tre ${n} 22/12`), south));
 const mb = (n: string, data = north) => amounts(checkTraditional(ticket(`Miền Bắc ${n} 22/12`), data));
@@ -89,7 +91,7 @@ test("Vietlott: every prize level", () => {
   assert.equal(m("8 13 1 2 3 4"), "lost");
   assert.deepEqual(p("45 44 21 19 18 5"), [null]);
   const j2 = checkVietlott(ticket("Power 5 18 19 21 44 34 22/12"), power);
-  assert.equal(j2.status === "won" && j2.prizes[0].name, "Jackpot 2");
+  assert.equal(j2.status === "won" && j2.prizes[0].name, "jackpot2");
   assert.deepEqual(p("5 18 19 21 44 1"), [40_000_000]);
   assert.deepEqual(p("5 18 19 21 1 34"), [500_000]); // special number does not help below Jackpot 2
   assert.deepEqual(p("5 18 19 1 2 34"), [50_000]);
@@ -194,23 +196,27 @@ test("Commas inside one ticket still mean one ticket", () => {
     assert.deepEqual(typed(line), ["Bến Tre 776550, 22/12/2026"], line);
   }
   assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 43, 20/12"), ["Mega 6/45 8 13 16 33 36 43, 20/12/2026"]);
-  assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 20/12"), ["Mega 8, 13, 16, 33, 36, 20/12: a mega ticket needs 6 numbers, I found 5"]);
+  assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 20/12"), ["Mega 8, 13, 16, 33, 36, 20/12: a Mega 6/45 ticket needs 6 numbers, I found 5"]);
 });
 
-test("Every example in the help can be read", () => {
-  const examples = HELP.split("\n").filter((line) => line.includes("/12"));
-  assert.equal(examples.length, 7);
+test("Every example in the help can be read, in both languages", () => {
+  const examples = [en, vi].flatMap(({ help }) => help.split("\n").filter((line) => line.includes("/12")));
+  assert.equal(examples.length, 14);
   for (const line of examples) assert.ok(parseTypedLine(line, TODAY).every(({ parsed }) => "ticket" in parsed), line);
 });
 
 test("Report wording and Vietnam date", () => {
   const items = ["Bến Tre 776550 22/12", "Bến Tre 111111 22/12"].map((l) => ({ ticket: ticket(l), quantity: 1, outcome: checkTraditional(ticket(l), south) }));
-  items.push({ ticket: ticket("Bến Tre 222222 29/12"), quantity: 1, outcome: { status: "pending", reason: "results not published yet" } });
-  const text = buildReport(items);
+  items.push({ ticket: ticket("Bến Tre 222222 29/12"), quantity: 1, outcome: { status: "pending", reason: "unpublished" } });
+  const text = buildReport(items, en);
   assert.match(text, /YOU WON\n\nBến Tre 776550, 22\/12\/2026\n• Special prize \(Đặc biệt\): 2,000,000,000 VND/);
   assert.match(text, /No prize:\n• Bến Tre 111111/);
   assert.match(text, /No result yet, I will check again:\n• Bến Tre 222222/);
   assert.match(text, /\n\n🔗 Check again yourself:\nXSMN 22\/12\/2026\nhttps:[^\n]+\nhttps:[^\n]+\nXSMN 29\/12\/2026\nhttps:[^\n]+\nhttps:[^\n]+$/);
+  const vietnamese = buildReport(items, vi);
+  assert.match(vietnamese, /^🎉 BẠN ĐÃ TRÚNG SỐ\n\nBến Tre 776550, 22\/12\/2026\n• Giải đặc biệt: 2\.000\.000\.000 đồng\n/);
+  assert.match(vietnamese, /Không trúng:\n• Bến Tre 111111[^]*mình sẽ dò lại:\n• Bến Tre 222222[^\n]* \(kết quả chưa được công bố\)/);
+  assert.deepEqual(vietnamese.match(/https:.*/g), text.match(/https:.*/g));
   assert.deepEqual(vietnamClock(new Date("2026-12-23T18:00:00Z")), { today: "2026-12-24", time: "01:00" });
 });
 
@@ -242,11 +248,11 @@ test("Two websites: a disagreement is never used, a single one is flagged", () =
   other.bentre.levels["7"] = ["999"];
   assert.equal(check(other, south.draws).status, "pending");
   const flag = /Only one results site had these/;
-  const both = buildReport([{ ticket: t, quantity: 1, outcome: check(south.draws, south.draws) }]);
+  const both = buildReport([{ ticket: t, quantity: 1, outcome: check(south.draws, south.draws) }], en);
   assert.match(both, /YOU WON/);
   assert.doesNotMatch(both, flag);
   for (const one of [check(south.draws, {}), check({}, south.draws)]) {
-    const report = buildReport([{ ticket: t, quantity: 1, outcome: one }]);
+    const report = buildReport([{ ticket: t, quantity: 1, outcome: one }], en);
     assert.match(report, /YOU WON/);
     assert.match(report, flag);
   }
@@ -260,7 +266,7 @@ test("Two websites: a disagreement is never used, a single one is flagged", () =
 test("Quantity: typed as x2, never mixed up with ticket numbers or dates", () => {
   const quantity = (line: string) => {
     const r = parseTicketLine(line, TODAY);
-    return "error" in r ? r.error : `${r.ticket.numbers} ×${r.quantity}`;
+    return "error" in r ? r.error(en) : `${r.ticket.numbers} ×${r.quantity}`;
   };
   assert.equal(quantity("Bến Tre 776550 22/12"), "776550 ×1");
   assert.equal(quantity("Bến Tre 776550 22/12 x2"), "776550 ×2");
@@ -274,7 +280,7 @@ test("Quantity: typed as x2, never mixed up with ticket numbers or dates", () =>
 
 test("Quantity: the report multiplies the prize", () => {
   const t = ticket("Bến Tre 111161 22/12");
-  const report = buildReport([{ ticket: t, quantity: 3, outcome: checkTraditional(t, south) }]);
+  const report = buildReport([{ ticket: t, quantity: 3, outcome: checkTraditional(t, south) }], en);
   assert.match(report, /YOU WON on 3 tickets\n\nBến Tre 111161, 22\/12\/2026 \(×3\)/);
   assert.match(report, /: 100,000 VND\nTotal for 3 tickets: 300,000 VND/);
 });
@@ -282,7 +288,7 @@ test("Quantity: the report multiplies the prize", () => {
 test("The place decides the region, with or without XSMB, XSMT or XSMN", () => {
   const read = (line: string) => {
     const r = parseTicketLine(line, TODAY);
-    return "error" in r ? r.error : `${regionCode(r.ticket)} ${r.ticket.province}`.trim();
+    return "error" in r ? r.error(en) : `${regionCode(r.ticket)} ${r.ticket.province}`.trim();
   };
   for (const line of ["XSMB 47422 22/12", "xs mb 47422 22/12", "Xổ số miền Bắc 47422 22/12", "Xổ số kiến thiết miền Bắc 47422 22/12",
     "XSMB Hà Nội 47422 22/12", "Quảng Ninh 47422 22/12", "Xổ số Bắc Ninh 47422 22/12", "Nam Định 47422 22/12", "XSMB 47422 mã 8 22/12 x2"]) {

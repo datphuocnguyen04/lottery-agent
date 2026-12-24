@@ -27,6 +27,14 @@ test("Tickets for one draw share one download", async () => {
   assert.equal(urls.length, 3); // Minh Ngọc, and the page and feed of xskt.com.vn
 });
 
+test("Sites that do not answer are named as the reason, not a result that is late", async () => {
+  const mega: Ticket = { game: "mega", province: "", numbers: "1 2 3 4 5 6", code: "", drawDate: "2026-12-20" };
+  const reasons = async (answer: string) =>
+    (await lookup([ticket("328812"), mega], async () => answer)).map((o) => o.status === "pending" && o.reason);
+  assert.deepEqual(await reasons(""), ["unreachable", "unreachable"]);
+  assert.deepEqual(await reasons("<html>nothing yet</html>"), ["unpublished", "unpublished"]);
+});
+
 test("Links: every draw once, with the pages that were read for it", async () => {
   const urls: string[] = [];
   const danang: Ticket = { ...ticket("123456"), game: "central", province: "danang", drawDate: "2027-01-02" };

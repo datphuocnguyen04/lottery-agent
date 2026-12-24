@@ -5,8 +5,7 @@ import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
-import { setMenu } from "./guide.ts";
-import type { World } from "./people.ts";
+import { fillMenus, type World } from "./people.ts";
 import { handleQueued, queueEvening, type Queue, type QueueRecord } from "./queue.ts";
 import { dynamoPeople, dynamoStore } from "./store.ts";
 import { telegram } from "./telegram.ts";
@@ -57,6 +56,7 @@ function connectWorld({ botToken, geminiKey }: Keys): World {
     ticketsOf: (chat) => dynamoStore(table, db, chat === ownerChatId ? undefined : chat),
     readPhoto: async (fileId) => readPhotoWithGemini(await bot.openFile(fileId), { apiKey: geminiKey, model: env("GEMINI_MODEL") }),
     send: bot.send,
+    setMenu: bot.setMenu,
     download,
     now: () => new Date(),
   };
@@ -68,14 +68,14 @@ const connectQueue = ({ webhookSecret }: Keys): Queue => ({
 });
 
 /** Runs inside AWS so that the bot token never has to leave it. */
-async function setup(command: SetupCommand, keys: Keys): Promise<object> {
+async function setup(command: SetupCommand, keys: Keys, world: World): Promise<object> {
   const bot = telegram(keys.botToken);
   if (command === "connect") {
     await bot.call("setWebhook", {
       url: env("WEBHOOK_URL"), secret_token: keys.webhookSecret, allowed_updates: ["message"], max_connections: 1,
     });
   }
-  if (command === "connect" || command === "menu") await setMenu(bot, env("OWNER_CHAT_ID"));
+  if (command === "connect" || command === "menu") await fillMenus(world);
   const [me, hook, ...pages] = await Promise.all([
     bot.call<{ username?: string }>("getMe", {}),
     bot.call<{ url?: string; pending_update_count?: number; last_error_message?: string }>("getWebhookInfo", {}),
@@ -98,7 +98,7 @@ export async function handler(event: Event): Promise<unknown> {
   const world = connectWorld(keys);
   // Tries a photo without saving or sending anything.
   if (event.setup === "read") return world.readPhoto(event.fileId ?? "");
-  if (event.setup) return setup(event.setup, keys);
+  if (event.setup) return setup(event.setup, keys, world);
 
   const queue = connectQueue(keys);
   if (event.evening) return queueEvening({ last: event.last ?? false }, queue, world);

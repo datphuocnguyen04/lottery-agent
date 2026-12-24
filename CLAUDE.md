@@ -27,8 +27,9 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 ```
 
 - `lib/`: reading tickets, parsing results, deciding prizes, and `lookup`, which gets its download function passed in. No direct network access.
+- `lib/texts/`: everything the bot writes, in English (`en.ts`) and Vietnamese (`vi.ts`).
 - `agent/bot.ts`: the conversation about tickets with one person. It has no network or clock either; everything comes in through the `Services` type, which is what `test/bot.test.ts` fakes.
-- `agent/people.ts`: who may use the bot, every message starting with "/", and the `Services` for each person. Everything outside comes in through its `World` type. The texts of the welcome, the guide pages and the Menu button are in `agent/guide.ts`.
+- `agent/people.ts`: who may use the bot, their language, every message starting with "/", and the `Services` for each person. Everything outside comes in through its `World` type. `agent/guide.ts` puts together the welcome, the guide pages and the Menu button.
 - `agent/queue.ts`: checks that a queued message came from Telegram, and gives each person their own line.
 - `agent/handler.ts`: the only place that connects all of this to AWS.
 - `agent/local.ts`: the same bot without AWS, for other people to run. It asks Telegram for messages, answers them one after another, keeps tickets in one file per person (`agent/file-store.ts`) and has its own evening clock. It must refuse a bot that already has a webhook, or it would take the live bot away from AWS.
@@ -39,6 +40,8 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 - **"Pending" is never "lost".** `download` returns `""` on any failure, and `lookup` turns missing, unfinished or conflicting results into `pending`, which is checked again later. A Gemini answer that is cut off is an error, not "no tickets".
 - **Results come from two websites** (Minh Ngọc, and xskt.com.vn as page and feed). `mergeDraws` drops draws where they disagree and marks those only one site has. The parsers match each table on its own date, because page titles and feed dates are sometimes wrong.
 - **Photo tickets and typed tickets are stored differently.** Photo tickets are held as `confirm` until the person says "yes", then become `won` or `waiting-photo`, and are deleted if they don't win. Typed tickets are all kept, with their result.
+- **No text for people outside `lib/texts/`.** Both files must have every text: the type check finds a missing one, `test/texts.test.ts` a forgotten translation. Code that reads tickets or decides prizes knows no language. It returns a key of the texts or a `Say`, and the text is picked when it is sent.
+- **Each person has their own language:** the one of their Telegram app at first, then what they choose with `/vi` or `/en`. Questions to the owner are in the owner's language. The Menu button is per person too, and is replaced before the new language is saved, so a retry repeats both.
 - **What Gemini returns goes through `parseTicketLine`,** so photos pass the same checks as typed text. Unlike typed tickets, a photo without a readable date is refused, not assumed to be today.
 - **Send before deleting.** Results are sent to the person before losing tickets are removed, so a failure can repeat a message but never hide a result.
 - **A ticket is saved once, with a quantity** (`ticketId` in `lib/tickets.ts`). Later messages add to it, so every store change must be all-or-nothing and count once: held photo rows are deleted in the same transaction that adds their quantity, and typed messages leave a marker for a day. Rows without a quantity, from before 24/12/2026, count as one.
@@ -47,13 +50,13 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 - **Evening times stand in three places:** `RESULTS_OUT_AT`, `EVENING_TIMES` in `agent/local.ts`, and the schedules in the template.
 - **Open and finished tickets have different DynamoDB keys** (`group` = `open` or `done`), so a status change can mean moving the row (`agent/store.ts`).
 - **Saved tickets are deleted one month after their draw,** wins too (`keepUntil` in `lib/tickets.ts`). In DynamoDB that is the `expiresAt` field, so every write of a ticket must set it; AWS then needs up to a few days. The file store leaves old tickets out when it reads the file.
-- **Each person has their own part of the table.** `group` starts with their chat ID (`123#open`), except for the owner, whose tickets were there first (`open`). The chat ID must always come from Telegram's message, never from text that somebody typed. The group `people` holds everybody who has asked to use the bot.
+- **Each person has their own part of the table.** `group` starts with their chat ID (`123#open`), except for the owner, whose tickets were there first (`open`). The chat ID must always come from Telegram's message, never from text that somebody typed. The group `people` holds everybody who has asked to use the bot, and `settings` the language of each of them and of the owner, who is not in `people`.
 - **The owner is asked before a newcomer is saved.** The other way round, a failure in between would leave them waiting for an answer that nobody was asked for.
 - **Guests have a daily photo limit** (`GUEST_PHOTOS_A_DAY`), because the owner pays for reading photos. A photo is counted before Gemini gets it, and by its message, so a retry counts once.
 - **The queue's `MessageGroupId` is Telegram's secret header.** API Gateway copies it there and `agent/queue.ts` compares it. Don't change it to a fixed value: that check is what proves a message came from Telegram.
 - **Each person has their own line in the queue,** so a message that fails holds up only its sender. Telegram's messages arrive in one group and are handed on to the group `secret.chatID`, in a new wrapper because the queue drops a second message with the same body. Messages in a person's group must never be queued again. The evening check is one queued task per person too.
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.
-- `MAX_TRIES` in `agent/bot.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
+- `MAX_TRIES` in `agent/people.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
 
 ## Branches
 

@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "../agent/bot.ts";
 import { filePeople, fileStore } from "../agent/file-store.ts";
-import { setMenu } from "../agent/guide.ts";
-import { chatsToCheck, checkEvening, GUEST_PHOTOS_A_DAY, handleUpdate, type World } from "../agent/people.ts";
+import type { MenuEntry } from "../agent/guide.ts";
+import { checkEvening, fillMenus, GUEST_PHOTOS_A_DAY, handleUpdate, reportFailure, userChats, type MenuOwner, type World } from "../agent/people.ts";
 import { UnreachableError } from "../agent/telegram.ts";
 import type { PhotoItem } from "../lib/photos.ts";
 
@@ -21,7 +21,8 @@ function setUp(t: TestContext) {
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const sent: { chat: number; text: string }[] = [];
   const failing = new Map<number, Error>(); // chats that cannot be written to
-  const w = { sent, failing, aiCalls: 0, now: "2026-12-23T03:00:00Z" };
+  const menus: { owner: MenuOwner; menu: MenuEntry[] }[] = [];
+  const w = { sent, failing, menus, aiCalls: 0, now: "2026-12-23T03:00:00Z" };
   const world: World = {
     ownerChatId: String(OWNER),
     people: filePeople(join(folder, "people.json")),
@@ -31,13 +32,18 @@ function setUp(t: TestContext) {
       if (failure) throw failure;
       sent.push({ chat: Number(chat), text });
     },
+    setMenu: async (menu, owner) => void menus.push({ owner, menu }),
     readPhoto: async () => (w.aiCalls++, [ON_PHOTO]),
     download: async () => "",
     now: () => new Date(w.now),
   };
   let updates = 0;
+  const languages = new Map<number, string>(); // of each person's Telegram app
   const post = (id: number, message: Message, chat: object = {}) =>
-    handleUpdate({ update_id: ++updates, message: { ...message, chat: { id, type: "private", first_name: "Lan", ...chat } } }, world);
+    handleUpdate({
+      update_id: ++updates,
+      message: { ...message, from: { language_code: languages.get(id) }, chat: { id, type: "private", first_name: "Lan", ...chat } },
+    }, world);
   /** Sends a text and returns what the bot wrote because of it. */
   const say = async (id: number, text: string, chat?: object) => {
     const before = sent.length;
@@ -50,7 +56,7 @@ function setUp(t: TestContext) {
   };
   const tickets = async (id: number) =>
     (await world.ticketsOf(String(id)).open()).map((r) => `${r.ticket.numbers} ${r.status} ×${r.quantity}`);
-  return { w, world, post, say, letIn, tickets };
+  return { w, world, languages, post, say, letIn, tickets };
 }
 
 test("A newcomer is welcomed and has to wait, the owner is asked once, and yes from the owner lets them in", async (t) => {
@@ -98,10 +104,10 @@ test("A blocked person gets no answer and no results, and gets their tickets bac
   assert.deepEqual([await say(LAN, "/start"), await say(LAN, TICKET)], [[], []]);
   await post(LAN, PHOTO);
   assert.equal(w.aiCalls, 0);
-  assert.deepEqual(await chatsToCheck(world), ["1"]);
+  assert.deepEqual(await userChats(world), ["1"]);
   const [again] = await say(OWNER, "/allow_2");
   assert.match(again.text, /waiting for a draw: 1$/m);
-  assert.deepEqual([await chatsToCheck(world), await tickets(LAN)], [["1", "2"], ["222222 waiting ×1"]]);
+  assert.deepEqual([await userChats(world), await tickets(LAN)], [["1", "2"], ["222222 waiting ×1"]]);
 });
 
 test("Only the owner can let people in, block them or see who they are", async (t) => {
@@ -185,19 +191,98 @@ test("Start welcomes with the guide and the tickets that are waiting", async (t)
 });
 
 test("The Menu button lists commands that Telegram accepts and the bot explains, /people only for the owner", async (t) => {
-  const { say } = setUp(t);
-  const calls: { method: string; body: any }[] = [];
-  await setMenu({ call: async (method, body) => (calls.push({ method, body }), true as never) }, "1");
-  const [everybody, owner] = calls.map((c) => c.body.commands.map((e: { command: string }) => e.command));
-  assert.deepEqual([calls.map((c) => c.method), everybody], [["setMyCommands", "setMyCommands"], ["help", "photo", "type", "results"]]);
-  assert.deepEqual([calls[0].body.scope, calls[1].body.scope], [undefined, { type: "chat", chat_id: "1" }]);
-  assert.deepEqual(owner, [...everybody, "people"]);
-  for (const { command, description } of calls[1].body.commands) {
+  const { w, world, say } = setUp(t);
+  await fillMenus(world);
+  assert.deepEqual(w.menus.map(({ owner }) => owner), [{ appLanguage: "" }, { appLanguage: "vi" }, { chat: "1" }]);
+  const [everybody, vietnamese, owner] = w.menus.map(({ menu }) => menu.map((e) => e.command));
+  assert.deepEqual(everybody, ["help", "photo", "type", "results", "vi"]);
+  assert.deepEqual(vietnamese, ["help", "photo", "type", "results", "en"]);
+  assert.deepEqual(owner, ["help", "photo", "type", "results", "people", "vi"]);
+  for (const { command, description } of w.menus.flatMap(({ menu }) => menu)) {
     assert.match(command, /^[a-z0-9_]{1,32}$/);
     assert.ok(description.length > 0 && description.length <= 256);
+    await say(OWNER, "/en");
     const [{ text }] = await say(OWNER, `/${command}`);
-    assert.equal(/Welcome!/.test(text), command === "help");
+    assert.equal(/Welcome!|Xin chào!/.test(text), ["help", "vi", "en"].includes(command));
   }
+});
+
+const ENGLISH = /Welcome|ticket|[Ss]aved|evening|waiting|results|photo /;
+
+test("The bot starts in the language of the Telegram app, and /vi and /en change it for good", async (t) => {
+  const { w, world, languages, say } = setUp(t);
+  languages.set(OWNER, "vi");
+  const [first] = await say(OWNER, "/start");
+  assert.match(first.text, /^👋 Xin chào![^]*\/photo 📷 Dò vé[^]*\/people 👥 Ai được[^]*\/en 🇬🇧 English$/);
+  assert.doesNotMatch(first.text.replace(/\/\w+/g, ""), ENGLISH); // the commands have the same names in both languages
+  assert.match((await say(OWNER, TICKET))[0].text, /^✅ Đã lưu:\n• Bến Tre 222222, 29\/12\/2026\n\nMình dò kết quả mỗi tối lúc 19:00\.$/);
+
+  assert.match((await say(OWNER, "/en"))[0].text, /^👋 Welcome!/);
+  assert.match((await say(OWNER, TICKET))[0].text, /^✅ Saved:/);
+  assert.deepEqual(await world.people.settings("1"), { language: "en" });
+  assert.deepEqual(w.menus.map(({ owner, menu }) => [owner, menu[0].description]), [
+    [{ chat: "1" }, "👋 Cách dùng bot"], [{ chat: "1" }, "👋 How to use this bot"],
+  ]);
+  for (const app of [undefined, "en", "de", "en-GB"]) {
+    languages.set(MINH, app!);
+    assert.match((await say(MINH, "/start")).at(-1)!.text, /This bot is private|I am still waiting/);
+  }
+});
+
+test("The owner and a guest each read their own language, also in the question about the guest", async (t) => {
+  const { w, world, languages, say, letIn, tickets } = setUp(t);
+  languages.set(LAN, "vi");
+  const [question, greeting] = await say(LAN, "/start");
+  assert.match(question.text, /^👤 Lan wants to use your bot/);
+  assert.match(greeting.text, /^👋 Xin chào![^]*đã hỏi chủ bot[^]*AI của Google[^]*\/en 🇬🇧 English$/);
+  assert.match((await say(LAN, "/en"))[0].text, /still waiting for the owner/);
+  assert.match((await say(LAN, "/vi"))[0].text, /vẫn đang chờ chủ bot/);
+
+  const [toLan, toOwner] = await say(OWNER, "/allow_2");
+  assert.match(toLan.text, /^✅ Chủ bot đã cho phép[^]*20 ảnh\.$/);
+  assert.match(toOwner.text, /^✅ Lan can use the bot now/);
+  await say(OWNER, "/vi");
+  assert.match((await say(OWNER, "/people"))[0].text, /^👥 Ai được dùng bot này[^]*Lan được dùng bot: \/block_2$/);
+  await say(OWNER, "/en");
+
+  await say(LAN, "Bến Tre 111111 22/12");
+  await say(OWNER, "Bến Tre 111111 22/12");
+  w.sent.length = 0;
+  for (const chat of ["1", "2"]) await checkEvening(chat, { last: true }, world);
+  assert.match(w.sent[0].text, /^No result yet[^]*I could not reach the results[^]*Check again yourself/);
+  assert.match(w.sent[1].text, /^Chưa có kết quả[^]*mình không mở được trang kết quả[^]*tự dò lại tại/);
+  assert.deepEqual([(await tickets(LAN)).length, await letIn(MINH)], [1, undefined]);
+});
+
+test("A blocked person's language is neither saved nor answered", async (t) => {
+  const { w, world, say } = setUp(t);
+  await say(LAN, "/start");
+  await say(OWNER, "/block_2");
+  w.menus.length = 0;
+  assert.deepEqual([await say(LAN, "/vi"), w.menus, await world.people.settings("2")], [[], [], { language: "en" }]);
+});
+
+test("A failure is told in the person's language, even if the saved one cannot be read", async (t) => {
+  const { w, world, say } = setUp(t);
+  const update = { update_id: 1, message: { text: "x", chat: { id: OWNER, type: "private" }, from: { language_code: "vi" } } };
+  await say(OWNER, "/en");
+  w.sent.length = 0;
+  for (const attempt of [1, 2, 3]) await reportFailure(attempt, update, world);
+  world.people.settings = async () => { throw new Error("database busy"); };
+  for (const attempt of [1, 2, 3]) await reportFailure(attempt, update, world);
+  assert.deepEqual(w.sent.map(({ text }) => text.slice(0, 20)), [
+    "⏳ Something is busy ", "⚠️ I could not finis", "⏳ Hệ thống đang bận.", "⚠️ Mình chưa xử lý đ",
+  ]);
+});
+
+test("If the menu cannot be changed, the next try does it", async (t) => {
+  const { world, say } = setUp(t);
+  const { setMenu } = world;
+  world.setMenu = async () => { throw new Error("Telegram busy"); };
+  await assert.rejects(say(OWNER, "/vi"), /busy/);
+  assert.deepEqual(await world.people.settings("1"), {});
+  world.setMenu = setMenu;
+  assert.match((await say(OWNER, "/vi"))[0].text, /Xin chào/);
 });
 
 test("Someone who blocked the bot: the owner is told, and the evening keeps their tickets without an error", async (t) => {

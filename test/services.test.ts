@@ -39,6 +39,19 @@ test("Telegram: a person who blocked the bot is a case of its own, and is not tr
   assert.equal(calls.length, 1);
 });
 
+test("Telegram: a menu is for one person, for a language, or for everybody else", async () => {
+  const { calls, request } = fake([1, 2, 3].map(() => ({ body: { ok: true, result: true } })));
+  const bot = telegram(TOKEN, request, noPause);
+  const menu = [{ command: "help", description: "Help" }];
+  await bot.setMenu(menu, { chat: "7" });
+  await bot.setMenu(menu, { appLanguage: "vi" });
+  await bot.setMenu(menu, { appLanguage: "" });
+  assert.ok(calls.every(({ url }) => url.endsWith("/setMyCommands")));
+  assert.deepEqual(calls.map(({ init }) => JSON.parse(init.body as string)), [
+    { commands: menu, scope: { type: "chat", chat_id: "7" } }, { commands: menu, language_code: "vi" }, { commands: menu, language_code: "" },
+  ]);
+});
+
 test("Telegram: a photo is opened with its type", async () => {
   const { request } = fake([{ body: { ok: true, result: { file_path: "documents/a.PNG" } } }, { body: new Uint8Array([1, 2]) }]);
   const photo = await telegram(TOKEN, request, noPause).openFile("x");

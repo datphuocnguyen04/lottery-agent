@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { eveningCheck, handleMessage, type Row, type Services } from "../agent/bot.ts";
 import { fileStore } from "../agent/file-store.ts";
 import type { PhotoItem } from "../lib/photos.ts";
+import { TEXTS } from "../lib/texts/index.ts";
 
 const page = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const sites = async (url: string) =>
@@ -42,6 +43,7 @@ function world(items: PhotoItem[] = [], nowUtc = "2026-12-23T03:00:00Z") {
       },
       remove: async (row) => (w.log.push("remove"), store.remove(row)),
     },
+    texts: TEXTS.en,
     readPhoto: async () => (w.aiCalls++, items),
     send: async (text) => {
       if (w.failSend) throw new Error("Telegram down");

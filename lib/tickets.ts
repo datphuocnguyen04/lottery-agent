@@ -1,5 +1,6 @@
 // Reads ticket messages. Pure: no network, no clock.
 // Dates are always ISO strings (YYYY-MM-DD) in Vietnam time.
+import type { Say } from "./texts/index.ts";
 
 export type Region = "north" | "central" | "south";
 export type VietlottGame = "mega" | "power";
@@ -61,9 +62,9 @@ const NORTH_DIGITS = 5;
 const PROVINCE_DIGITS = 6;
 
 /** drawDays count from Sunday = 0. */
-const VIETLOTT_RULES: Record<VietlottGame, { name: string; picks: number; max: number; drawDays: number[]; dayNames: string }> = {
-  mega: { name: "Mega 6/45", picks: 6, max: 45, drawDays: [3, 5, 0], dayNames: "Wed, Fri, Sun" },
-  power: { name: "Power 6/55", picks: 6, max: 55, drawDays: [2, 4, 6], dayNames: "Tue, Thu, Sat" },
+const VIETLOTT_RULES: Record<VietlottGame, { name: string; picks: number; max: number; drawDays: number[] }> = {
+  mega: { name: "Mega 6/45", picks: 6, max: 45, drawDays: [3, 5, 0] },
+  power: { name: "Power 6/55", picks: 6, max: 55, drawDays: [2, 4, 6] },
 };
 export const isVietlott = (game: Game): game is VietlottGame => game === "mega" || game === "power";
 
@@ -136,21 +137,6 @@ function resolveDate({ day, month, year }: { day: number; month: number; year: n
 
 // ---------------------------------------------------------------- tickets
 
-export const HELP = [
-  "Send one ticket per line, with the draw date:",
-  "Bến Tre 776550 22/12",
-  "XSMT Đà Nẵng 123456 23/12",
-  "XSMB 47422 mã 8 22/12",
-  "Mega 8 13 16 33 36 43 20/12",
-  "Power 5 18 19 21 44 45 22/12",
-  "",
-  "Or several in one line, with commas:",
-  "Bến Tre 776550 22/12, Đà Nẵng 123456 23/12",
-  "Bến Tre 776550, 776551, 776552 22/12",
-  "",
-  "No date means today. For several identical tickets, add x2, x3...",
-].join("\n");
-
 /** The same for identical tickets only, so each ticket is saved once, with a quantity. */
 export const ticketId = (t: Ticket) => [t.game, t.province, t.numbers, t.code, t.drawDate].join("|");
 
@@ -166,7 +152,8 @@ export function combine(lots: Lot[]): Lot[] {
   return [...byId.values()];
 }
 
-type Parsed = Lot | { error: string };
+/** error says what is wrong, in the language of whoever will read it. */
+type Parsed = Lot | { error: Say };
 
 const VIETLOTT_NAME = /\b(mega|power)\b\s*(?:6\s*\/\s*[45]5\b|6[45]5\b)?/;
 const QUANTITY = /\s[x×]\s*(\d{1,3})(?=\s)/;
@@ -205,7 +192,7 @@ export function parseTypedLine(line: string, today: string): { text: string; par
   const lineDate = dates.every((date) => date === dateAtEnd) ? dateAtEnd : null; // null: unclear for tickets without one
 
   const parse = ({ text, place, date }: Part): Parsed => {
-    if (!date && lineDate === null) return { error: "please add the date, or write one date at the end of the line" };
+    if (!date && lineDate === null) return { error: (t) => t.problem.noDate };
     return parseTicketLine(`${place ? "" : linePlace} ${text} ${date ? "" : lineDate}`, today);
   };
   // In "Bến Tre, 776550, 776551, 22/12" the first and the last part are no tickets, they only name what all share.
@@ -229,7 +216,7 @@ export function parseTicketLine(line: string, today: string): Parsed {
     quantity = Number(count);
     return " ";
   });
-  if (quantity === 0) return { error: "the quantity must be at least 1" };
+  if (quantity === 0) return { error: (t) => t.problem.noQuantity };
 
   const dated = takeDate(rest, today);
   if ("error" in dated) return dated;
@@ -239,33 +226,33 @@ export function parseTicketLine(line: string, today: string): Parsed {
 
 /** The draw date, and the text that is left without it. No date means today. */
 type Dated = { drawDate: string; rest: string };
-type ParsedTicket = { ticket: Ticket } | { error: string };
+type ParsedTicket = { ticket: Ticket } | { error: Say };
 
-function takeDate(line: string, today: string): Dated | { error: string } {
+function takeDate(line: string, today: string): Dated | { error: Say } {
   const dates = [...line.matchAll(DATES)];
-  if (dates.length > 1) return { error: "I found more than one date" };
+  if (dates.length > 1) return { error: (t) => t.problem.severalDates };
   let drawDate = today;
   let rest = line;
   if (dates.length === 1) {
     const [text, d, m, y] = dates[0];
     const found = resolveDate({ day: Number(d), month: Number(m), year: y ? Number(y) : null }, today);
-    if (!found) return { error: `${text} is not a real date` };
+    if (!found) return { error: (t) => t.problem.notADate(text) };
     drawDate = found;
     rest = line.replace(text, " ");
   }
-  if (rest.includes("/")) return { error: "I could not read the date, please write it like 22/12" };
+  if (rest.includes("/")) return { error: (t) => t.problem.unreadableDate };
   return { drawDate, rest };
 }
 
 function parseVietlottTicket(game: VietlottGame, { drawDate, rest }: Dated): ParsedTicket {
-  if (/[a-z]/.test(rest)) return { error: "I could not read this ticket" };
-  const { picks: count, max, drawDays, dayNames } = VIETLOTT_RULES[game];
+  if (/[a-z]/.test(rest)) return { error: (t) => t.problem.unreadable };
+  const { name, picks: count, max, drawDays } = VIETLOTT_RULES[game];
   const picks = (rest.match(/\d+/g) ?? []).map(Number);
-  if (picks.length !== count) return { error: `a ${game} ticket needs ${count} numbers, I found ${picks.length}` };
-  if (new Set(picks).size !== count) return { error: "a number is repeated" };
-  if (picks.some((n) => n < 1 || n > max)) return { error: `${game} numbers go from 1 to ${max}` };
+  if (picks.length !== count) return { error: (t) => t.problem.wrongCount(name, count, picks.length) };
+  if (new Set(picks).size !== count) return { error: (t) => t.problem.repeatedNumber };
+  if (picks.some((n) => n < 1 || n > max)) return { error: (t) => t.problem.outOfRange(name, max) };
   if (!drawDays.includes(new Date(drawDate + "T00:00:00Z").getUTCDay())) {
-    return { error: `${shortDate(drawDate)} is not a ${game} draw day (${dayNames})` };
+    return { error: (t) => t.problem.notADrawDay(shortDate(drawDate), name, t.problem.drawDays[game]) };
   }
   picks.sort((a, b) => a - b);
   return { ticket: { game, province: "", numbers: picks.join(" "), code: "", drawDate } };
@@ -281,27 +268,27 @@ function parseTraditionalTicket({ drawDate, rest }: Dated): ParsedTicket {
   const digits = withoutCode.match(/\d+/g) ?? [];
   const name = withoutCode.replace(/[\d]+/g, " ").replace(FILLERS, " ");
   if (digits.length !== 1) {
-    return { error: digits.length === 0 ? "I found no ticket number" : "I found more than one number" };
+    return { error: (t) => (digits.length === 0 ? t.problem.noNumber : t.problem.severalNumbers) };
   }
 
   const place = findPlace(name);
   if ("error" in place) return place;
   if (place.region === "north") {
     if (digits[0].length !== NORTH_DIGITS) {
-      return { error: `a North ticket has ${NORTH_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
+      return { error: (t) => t.problem.wrongLength(t.problem.north, NORTH_DIGITS, digits[0]) };
     }
     return { ticket: { game: "north", province: "", numbers: digits[0], code, drawDate } };
   }
   const { region, province } = place;
-  if (code) return { error: "only North tickets use a serial code here" };
+  if (code) return { error: (t) => t.problem.codeNotNorth };
   if (digits[0].length !== PROVINCE_DIGITS) {
-    return { error: `a ${PROVINCES[province].name} ticket has ${PROVINCE_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
+    return { error: (t) => t.problem.wrongLength(PROVINCES[province].name, PROVINCE_DIGITS, digits[0]) };
   }
   return { ticket: { game: region, province, numbers: digits[0], code: "", drawDate } };
 }
 
 /** The place decides the region. A region name only counts without a place, and is enough only for the North. */
-function findPlace(name: string): { region: Region; province: string } | { error: string } {
+function findPlace(name: string): { region: Region; province: string } | { error: Say } {
   const [regionName] = name.matchAll(REGION_NAME);
   const region = regionName && REGION_OF_NAME[regionName[1] ?? regionName[2]];
   const placeName = name.replace(REGION_NAME, " ");
@@ -310,9 +297,9 @@ function findPlace(name: string): { region: Region; province: string } | { error
   const province = provinceKey(placeName);
   if (province) return { region: PROVINCES[province].region, province };
   if (NORTH_PLACES.includes(key) || (!key && region === "north")) return { region: "north", province: "" };
-  if (key) return { error: "I don't know that province" };
-  if (region) return { error: `${REGION_CODE[region]} has several draws a day, please add the province` };
-  return { error: "please add the province" };
+  if (key) return { error: (t) => t.problem.unknownPlace };
+  if (region) return { error: (t) => t.problem.severalDraws(REGION_CODE[region]) };
+  return { error: (t) => t.problem.noPlace };
 }
 
 /** "XSMB", "XSMT", "XSMN", or "Vietlott", which is drawn for the whole country. */

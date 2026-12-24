@@ -22,6 +22,7 @@ function setUp(t: TestContext) {
     people: filePeople(join(folder, "people.json")),
     ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`), () => NOW.getTime()),
     send: async (chat, text) => void sent.push(`${chat}: ${text}`),
+    setMenu: async () => {},
     readPhoto: async () => { throw new Error("Gemini busy"); },
     download: async () => "",
     now: () => NOW,

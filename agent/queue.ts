@@ -1,8 +1,7 @@
 // One line per person in the queue. A message that fails is tried again later and holds up its line until then,
 // so nobody shares one. Telegram's messages all arrive in the same line and are handed on from there.
 import { timingSafeEqual } from "node:crypto";
-import { reportFailure } from "./bot.ts";
-import { chatsToCheck, checkEvening, handleUpdate, type Update, type World } from "./people.ts";
+import { checkEvening, handleUpdate, reportFailure, userChats, type Update, type World } from "./people.ts";
 
 /** The body is an Update from Telegram, or in a person's own line a Task. */
 export type QueueRecord = { body: string; attributes: { MessageGroupId?: string; ApproximateReceiveCount: string } };
@@ -39,12 +38,12 @@ async function doTask(task: Task, attempt: number, world: World): Promise<void> 
   try {
     await handleUpdate(task.update, world);
   } catch (error) {
-    await reportFailure(attempt, { send: (text) => world.send(task.chat, text) });
+    await reportFailure(attempt, task.update, world);
     throw error;
   }
 }
 
 /** One task per person, so trouble with one check neither stops the others nor repeats their results. */
 export async function queueEvening(evening: { last: boolean }, queue: Queue, world: World): Promise<void> {
-  for (const chat of await chatsToCheck(world)) await handOn({ chat, evening }, queue);
+  for (const chat of await userChats(world)) await handOn({ chat, evening }, queue);
 }
