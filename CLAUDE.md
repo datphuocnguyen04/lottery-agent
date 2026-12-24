@@ -55,6 +55,12 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.
 - `MAX_TRIES` in `agent/bot.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
 
+## Branches
+
+- One branch at a time. Start the next one from `main` only after the last one is merged.
+- Related changes share one branch and one pull request. Fixes to an open pull request go on its branch.
+- Merge only with the owner's OK, because `main` is the live bot. GitHub deletes the branch after the merge; delete the local copy too.
+
 ## Deploying
 
 Pushing to `main` deploys to the live bot (`.github/workflows/ci-cd.yml`): checks in Docker, build, then an update of the `lottery-agent` stack.
