@@ -1,4 +1,5 @@
 // Reads results and decides prizes. Pure: no network, no clock.
+import { linksFor } from "./sources.ts";
 import { describeLot, makeDate, plain, provinceKey, type Lot, type Region, type Ticket } from "./tickets.ts";
 
 export type Prize = { name: string; amount: number | null; note?: string };
@@ -342,6 +343,6 @@ export function buildReport(items: (Lot & { outcome: Outcome })[]): string {
     "⚠️ Only one results site had these, so please check them yourself:",
     items.filter((i) => "oneSite" in i.outcome && i.outcome.oneSite),
   );
-  if (pick("lost").length > 0) lines.push("", "Results are from unofficial sites. Check once more before you throw a ticket away.");
+  lines.push("", "🔗 Check again yourself:", ...linksFor(items.map(({ ticket }) => ticket)));
   return lines.join("\n");
 }

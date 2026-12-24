@@ -210,6 +210,7 @@ test("Report wording and Vietnam date", () => {
   assert.match(text, /YOU WON\n\nBến Tre 776550, 22\/12\/2026\n• Special prize \(Đặc biệt\): 2,000,000,000 VND/);
   assert.match(text, /No prize:\n• Bến Tre 111111/);
   assert.match(text, /No result yet, I will check again:\n• Bến Tre 222222/);
+  assert.match(text, /\n\n🔗 Check again yourself:\nXSMN 22\/12\/2026\nhttps:[^\n]+\nhttps:[^\n]+\nXSMN 29\/12\/2026\nhttps:[^\n]+\nhttps:[^\n]+$/);
   assert.deepEqual(vietnamClock(new Date("2026-12-23T18:00:00Z")), { today: "2026-12-24", time: "01:00" });
 });
 

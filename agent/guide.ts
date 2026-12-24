@@ -33,7 +33,7 @@ const PAGES: Record<string, { title: string; text: string }> = {
       '• "No result yet" does not mean you lost. I keep checking.',
       "• One month after its draw, a saved ticket is deleted, wins too.",
       "",
-      "Results come from unofficial websites, and I can misread a digit. Check a ticket yourself before you throw it away.",
+      "I can misread a digit, so every result comes with links to check it again. Do that before you throw a ticket away.",
     ].join("\n"),
   },
 };

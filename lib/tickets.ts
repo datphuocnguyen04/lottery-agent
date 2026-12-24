@@ -61,10 +61,11 @@ const NORTH_DIGITS = 5;
 const PROVINCE_DIGITS = 6;
 
 /** drawDays count from Sunday = 0. */
-const VIETLOTT_RULES: Record<VietlottGame, { picks: number; max: number; drawDays: number[]; dayNames: string }> = {
-  mega: { picks: 6, max: 45, drawDays: [3, 5, 0], dayNames: "Wed, Fri, Sun" },
-  power: { picks: 6, max: 55, drawDays: [2, 4, 6], dayNames: "Tue, Thu, Sat" },
+const VIETLOTT_RULES: Record<VietlottGame, { name: string; picks: number; max: number; drawDays: number[]; dayNames: string }> = {
+  mega: { name: "Mega 6/45", picks: 6, max: 45, drawDays: [3, 5, 0], dayNames: "Wed, Fri, Sun" },
+  power: { name: "Power 6/55", picks: 6, max: 55, drawDays: [2, 4, 6], dayNames: "Tue, Thu, Sat" },
 };
+export const isVietlott = (game: Game): game is VietlottGame => game === "mega" || game === "power";
 
 const ONE_DAY_MS = 86_400_000;
 const VIETNAM_OFFSET_MS = 7 * 3_600_000; // UTC+7 all year
@@ -315,11 +316,14 @@ function findPlace(name: string): { region: Region; province: string } | { error
 }
 
 /** "XSMB", "XSMT", "XSMN", or "Vietlott", which is drawn for the whole country. */
-export const regionCode = ({ game }: Ticket) => (game === "mega" || game === "power" ? "Vietlott" : REGION_CODE[game]);
+export const regionCode = ({ game }: Ticket) => (isVietlott(game) ? "Vietlott" : REGION_CODE[game]);
+
+/** All tickets of one draw have this in common, such as "XSMN 22/12/2026". */
+export const describeDraw = ({ game, drawDate }: Ticket) =>
+  `${isVietlott(game) ? VIETLOTT_RULES[game].name : REGION_CODE[game]} ${shortDate(drawDate)}`;
 
 export function describeTicket(t: Ticket): string {
-  const place =
-    t.game === "north" ? "Miền Bắc" : t.game === "mega" ? "Mega 6/45" : t.game === "power" ? "Power 6/55" : PROVINCES[t.province].name;
+  const place = isVietlott(t.game) ? VIETLOTT_RULES[t.game].name : t.game === "north" ? "Miền Bắc" : PROVINCES[t.province].name;
   return `${place} ${t.numbers}${t.code ? ` mã ${t.code}` : ""}, ${shortDate(t.drawDate)}`;
 }
 
