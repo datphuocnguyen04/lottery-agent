@@ -8,8 +8,8 @@ const ticket = (numbers: string): Ticket => ({ game: "south", province: "hochimi
 
 test("Only finished draws are checked at once", () => {
   assert.equal(drawIsOver("2026-12-21", "2026-12-23", "11:00"), true);
-  assert.equal(drawIsOver("2026-12-23", "2026-12-23", "19:29"), false);
-  assert.equal(drawIsOver("2026-12-23", "2026-12-23", "19:30"), true);
+  assert.equal(drawIsOver("2026-12-23", "2026-12-23", "18:59"), false);
+  assert.equal(drawIsOver("2026-12-23", "2026-12-23", "19:00"), true);
   assert.equal(drawIsOver("2026-12-24", "2026-12-23", "23:59"), false);
 });
 

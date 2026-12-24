@@ -69,7 +69,13 @@ const VIETLOTT_RULES: Record<VietlottGame, { picks: number; max: number; drawDay
 const ONE_DAY_MS = 86_400_000;
 const VIETNAM_OFFSET_MS = 7 * 3_600_000; // UTC+7 all year
 
-const NORTH_NAMES = ["mienbac", "mb", "xsmb", "north", "hanoi", "thudo"];
+/** The places that take turns to hold the one Northern draw of the day. */
+const NORTH_PLACES = ["north", "thudo", "hanoi", "quangninh", "bacninh", "haiphong", "namdinh", "thaibinh"];
+
+/** "Miền Trung", "XSMT", "xs mt" or "MT", in text without Vietnamese marks. */
+const REGION_NAME = /\b(?:xs\W*)?(?:mien\W*(bac|trung|nam)|m([btn]))\b/g;
+const REGION_OF_NAME: Record<string, Region> = { bac: "north", b: "north", trung: "central", t: "central", nam: "south", n: "south" };
+const REGION_CODE: Record<Region, string> = { north: "XSMB", central: "XSMT", south: "XSMN" };
 
 /** Lower case, no Vietnamese marks. */
 export function plain(text: string): string {
@@ -80,9 +86,12 @@ export function plain(text: string): string {
     .toLowerCase();
 }
 
+/** Tickets may print more than the place: "Xổ số kiến thiết tỉnh ...", "Thành phố ...", "TP. ...". */
+const placeKey = (name: string) =>
+  plain(name).replace(/[^a-z]/g, "").replace(/^(xo(so)?(kienthiet)?|xskt)?(tinh|thanhpho|tp)?/, "");
+
 export function provinceKey(name: string): string | null {
-  // Tickets may print more than the name: "Xổ số kiến thiết tỉnh ...", "Thành phố ...", "TP. ...".
-  const key = plain(name).replace(/[^a-z]/g, "").replace(/^(xo(so)?kienthiet|xskt)?(tinh|thanhpho|tp)?/, "");
+  const key = placeKey(name);
   if (PROVINCES[key]) return key;
   for (const [canonical, info] of Object.entries(PROVINCES)) {
     if (info.aliases?.includes(key)) return canonical;
@@ -128,7 +137,8 @@ function resolveDate({ day, month, year }: { day: number; month: number; year: n
 export const HELP = [
   "Send one ticket per line, with the draw date:",
   "Bến Tre 776550 22/12",
-  "Miền Bắc 47422 mã 8 22/12",
+  "XSMT Đà Nẵng 123456 23/12",
+  "XSMB 47422 mã 8 22/12",
   "Mega 8 13 16 33 36 43 20/12",
   "Power 5 18 19 21 44 45 22/12",
   "No date means today. For several identical tickets, add x2, x3...",
@@ -214,25 +224,43 @@ function parseTraditionalTicket({ drawDate, rest }: Dated): ParsedTicket {
 
   const digits = withoutCode.match(/\d+/g) ?? [];
   const name = withoutCode.replace(/[\d]+/g, " ").replace(/\b(?:ve|so|dai|tinh|xs|ngay)\b/g, " ");
-  const nameKey = name.replace(/[^a-z]/g, "");
   if (digits.length !== 1) {
     return { error: digits.length === 0 ? "I found no ticket number" : "I found more than one number" };
   }
 
-  if (NORTH_NAMES.includes(nameKey)) {
+  const place = findPlace(name);
+  if ("error" in place) return place;
+  if (place.region === "north") {
     if (digits[0].length !== NORTH_DIGITS) {
       return { error: `a North ticket has ${NORTH_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
     }
     return { ticket: { game: "north", province: "", numbers: digits[0], code, drawDate } };
   }
-  const province = provinceKey(name);
-  if (!province) return { error: nameKey ? "I don't know that province" : "please add the province" };
+  const { region, province } = place;
   if (code) return { error: "only North tickets use a serial code here" };
   if (digits[0].length !== PROVINCE_DIGITS) {
     return { error: `a ${PROVINCES[province].name} ticket has ${PROVINCE_DIGITS} digits, ${digits[0]} has ${digits[0].length}` };
   }
-  return { ticket: { game: PROVINCES[province].region, province, numbers: digits[0], code: "", drawDate } };
+  return { ticket: { game: region, province, numbers: digits[0], code: "", drawDate } };
 }
+
+/** The place decides the region. A region name only counts without a place, and is enough only for the North. */
+function findPlace(name: string): { region: Region; province: string } | { error: string } {
+  const [regionName] = name.matchAll(REGION_NAME);
+  const region = regionName && REGION_OF_NAME[regionName[1] ?? regionName[2]];
+  const placeName = name.replace(REGION_NAME, " ");
+  const key = placeKey(placeName);
+
+  const province = provinceKey(placeName);
+  if (province) return { region: PROVINCES[province].region, province };
+  if (NORTH_PLACES.includes(key) || (!key && region === "north")) return { region: "north", province: "" };
+  if (key) return { error: "I don't know that province" };
+  if (region) return { error: `${REGION_CODE[region]} has several draws a day, please add the province` };
+  return { error: "please add the province" };
+}
+
+/** "XSMB", "XSMT", "XSMN", or "Vietlott", which is drawn for the whole country. */
+export const regionCode = ({ game }: Ticket) => (game === "mega" || game === "power" ? "Vietlott" : REGION_CODE[game]);
 
 export function describeTicket(t: Ticket): string {
   const place =

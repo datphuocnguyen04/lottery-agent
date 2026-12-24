@@ -23,7 +23,7 @@ Node runs the TypeScript directly, without compiling. So imports need the `.ts` 
 
 ```
 Telegram → API Gateway → SQS FIFO → Lambda (agent/handler.ts) → Telegram, Gemini, result sites, DynamoDB
-EventBridge Scheduler (19:30, 20:30, 21:30 Vietnam time) ─────↗
+EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 ```
 
 - `lib/`: reading tickets, parsing results, deciding prizes, and `lookup`, which gets its download function passed in. No direct network access.
@@ -41,6 +41,8 @@ EventBridge Scheduler (19:30, 20:30, 21:30 Vietnam time) ─────↗
 - **Send before deleting.** Results are sent to the owner before losing tickets are removed, so a failure can repeat a message but never hide a result.
 - **A ticket is saved once, with a quantity** (`ticketId` in `lib/tickets.ts`). Later messages add to it, so every store change must be all-or-nothing and count once: held photo rows are deleted in the same transaction that adds their quantity, and typed messages leave a marker for a day. Rows without a quantity, from before 24/12/2026, count as one.
 - **Messages can arrive twice.** Held rows and markers are named after Telegram's `update_id`, and what Gemini read is kept for a day, so a retry saves nothing twice and doesn't pay for the photo again.
+- **The place decides the region,** not a typed "XSMT" (`findPlace` in `lib/tickets.ts`). The `region` column in DynamoDB is only for people to read; the code uses `game`.
+- **Evening times stand in three places:** `RESULTS_OUT_AT`, `EVENING_TIMES` in `agent/local.ts`, and the schedules in the template.
 - **Open and finished tickets have different DynamoDB keys** (`group` = `open` or `done`), so a status change can mean moving the row (`agent/store.ts`).
 - **The queue's `MessageGroupId` is Telegram's secret header.** API Gateway copies it there and the handler compares it. Don't change it to a fixed value: that check is what proves a message came from Telegram.
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.

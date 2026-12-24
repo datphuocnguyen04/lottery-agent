@@ -138,7 +138,7 @@ Resources:
   EveningCheck:
     Type: AWS::Scheduler::Schedule
     Properties:
-      ScheduleExpression: cron(30 19,20 * * ? *)
+      ScheduleExpression: cron(0 19,20 * * ? *)
       ScheduleExpressionTimezone: Asia/Ho_Chi_Minh
       FlexibleTimeWindow: { Mode: "OFF" }
       Target: { Arn: !GetAtt Agent.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"evening":true}' }

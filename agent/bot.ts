@@ -1,5 +1,5 @@
 // What the bot says and saves. No network and no clock: everything outside comes in through Services.
-import { drawIsOver, lookup } from "../lib/lookup.ts";
+import { drawIsOver, lookup, RESULTS_OUT_AT } from "../lib/lookup.ts";
 import {
   answerOf, confirmMessage, describeAgain, readPhotoItems, reminder, sortPhotoTickets,
   type Checked, type Held, type HeldAgain, type PhotoItem,
@@ -58,7 +58,7 @@ export type Message = {
 };
 
 const MAX_TICKETS = 50;
-const EVENING = "I check every evening at 19:30.";
+const EVENING = `I check every evening at ${RESULTS_OUT_AT}.`;
 
 const bullets = (lots: Lot[]) => lots.map((lot) => `• ${describeLot(lot)}`);
 const total = (lots: Lot[]) => lots.reduce((sum, { quantity }) => sum + quantity, 0);
@@ -245,7 +245,7 @@ function typedLot({ ticket, quantity, outcome }: Checked): SavedLot {
 }
 
 /**
- * Runs at 19:30, 20:30 and 21:30. Each run reports what has been settled since the one before;
+ * Runs at 19:00, 20:00 and 21:30. Each run reports what has been settled since the one before;
  * only the last one also mentions tickets that still have no result or no answer.
  */
 export async function eveningCheck({ last }: { last: boolean }, { store, send, download, now }: Services): Promise<void> {

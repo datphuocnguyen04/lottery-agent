@@ -40,9 +40,9 @@ test("File store: a damaged file is an error and is left alone", async (t) => {
 
 test("Evening clock: each check once, and a missed one is made up for", () => {
   const due = (utc: string, done?: string) => eveningDue(new Date(utc), done);
-  assert.deepEqual(due("2026-12-24T12:30:00Z", "2026-12-23 21:30"), { slot: "2026-12-24 19:30", last: false });
-  assert.equal(due("2026-12-24T13:29:00Z", "2026-12-24 19:30"), null);
-  assert.deepEqual(due("2026-12-24T14:30:00Z", "2026-12-24 20:30"), { slot: "2026-12-24 21:30", last: true });
+  assert.deepEqual(due("2026-12-24T12:00:00Z", "2026-12-23 21:30"), { slot: "2026-12-24 19:00", last: false });
+  assert.equal(due("2026-12-24T12:59:00Z", "2026-12-24 19:00"), null);
+  assert.deepEqual(due("2026-12-24T14:30:00Z", "2026-12-24 20:00"), { slot: "2026-12-24 21:30", last: true });
   // The computer was off all evening and starts at 08:00 the next day.
   assert.deepEqual(due("2026-12-25T01:00:00Z", "2026-12-23 21:30"), { slot: "2026-12-24 21:30", last: false });
   assert.equal(due("2026-12-25T01:00:00Z", "2026-12-24 21:30"), null);

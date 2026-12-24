@@ -1,5 +1,6 @@
 // Runs the bot on one computer, without AWS: asks Telegram for messages and keeps tickets in a file.
 // Start: node --env-file=.env agent/local.ts
+import { RESULTS_OUT_AT } from "../lib/lookup.ts";
 import { addDays, vietnamClock } from "../lib/tickets.ts";
 import { eveningCheck, handleMessage, MAX_TRIES, reportFailure, type Message, type Services } from "./bot.ts";
 import { download } from "./download.ts";
@@ -7,7 +8,7 @@ import { fileStore, type FileStore } from "./file-store.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { telegram, type Telegram } from "./telegram.ts";
 
-const EVENING_TIMES = ["19:30", "20:30", "21:30"]; // Vietnam time, the same as in the AWS template
+const EVENING_TIMES = [RESULTS_OUT_AT, "20:00", "21:30"]; // Vietnam time, the same as in the AWS template
 const MINUTE = 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
