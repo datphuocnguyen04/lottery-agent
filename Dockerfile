@@ -1,7 +1,7 @@
 # check:  type check and tests       docker build --target check .
 # bundle: only the built file        docker build --target bundle --output dist .
 # (last): the agent as AWS runs it   docker build -t lottery-agent .
-FROM node:24-slim AS source
+FROM node:26-slim AS source
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
