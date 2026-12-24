@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
 } from "../lib/results.ts";
-import { parseTicketLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
+import { keepUntil, parseTicketLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const TODAY = "2026-12-23";
@@ -248,4 +248,11 @@ test("The place decides the region, with or without XSMB, XSMT or XSMN", () => {
   assert.match(read("XSMT 123456 23/12"), /XSMT has several draws a day, please add the province/);
   assert.match(read("XSMB Atlantis 47422 22/12"), /don't know that province/);
   assert.match(read("XSMB 123456 22/12"), /5 digits/);
+});
+
+test("Saved tickets are kept until one month after their draw, midnight in Vietnam", () => {
+  const until = (drawDate: string) =>
+    vietnamClock(new Date(keepUntil({ game: "south", province: "bentre", numbers: "776550", code: "", drawDate })));
+  assert.deepEqual(until("2026-12-24"), { today: "2027-01-24", time: "00:00" });
+  assert.deepEqual(until("2027-01-31"), { today: "2027-03-03", time: "00:00" }); // February is short: never less than a month
 });

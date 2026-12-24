@@ -13,6 +13,8 @@ function place(t: { after(fn: () => void): void }): string {
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   return join(folder, "data", "tickets.json");
 }
+const NOW = new Date("2026-12-24T03:00:00Z");
+const openStore = (path: string) => fileStore(path, () => NOW.getTime());
 const row = (id: string, status: Row["status"] = "waiting"): Row => ({
   id, status, quantity: 1, result: "", ticket: { game: "south", province: "bentre", numbers: "776550", code: "", drawDate: "2026-12-29" },
 });
@@ -22,7 +24,7 @@ test("File store: files from before quantities still work", async (t) => {
   mkdirSync(dirname(path));
   const { quantity: _none, ...old } = row("5-0");
   writeFileSync(path, JSON.stringify({ rows: { "5-0": old }, photos: {} }));
-  const store = fileStore(path);
+  const store = openStore(path);
   const [read] = await store.open();
   assert.equal(read.quantity, 1);
   await store.move([read], "won", "prize");
@@ -31,10 +33,10 @@ test("File store: files from before quantities still work", async (t) => {
 
 test("File store: a damaged file is an error and is left alone", async (t) => {
   const path = place(t);
-  await fileStore(path).hold([row("a")]);
+  await openStore(path).hold([row("a")]);
   writeFileSync(path, '{"rows":');
-  await assert.rejects(fileStore(path).open());
-  await assert.rejects(fileStore(path).hold([row("b")]));
+  await assert.rejects(openStore(path).open());
+  await assert.rejects(openStore(path).hold([row("b")]));
   assert.equal(readFileSync(path, "utf8"), '{"rows":');
 });
 
@@ -56,14 +58,14 @@ test("A bot that is connected elsewhere is never taken away", async () => {
 
 function loop(t: Parameters<typeof place>[0], updates: object[], ownerChatId = "7") {
   const path = place(t);
-  const ticketsOf = (chat: string) => fileStore(`${path}-${chat}`);
+  const ticketsOf = (chat: string) => openStore(`${path}-${chat}`);
   const sent: string[] = [];
   const asked: { offset?: number }[] = [];
   const pauses: number[] = [];
   const world = {
     ownerChatId, ticketsOf, people: filePeople(path),
     readPhoto: async () => { throw new Error("Gemini busy"); }, download: async () => "",
-    send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), now: () => new Date("2026-12-24T03:00:00Z"),
+    send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), now: () => NOW,
   };
   const bot = { call: async (_: string, body: object) => (asked.push(body), updates.splice(0) as never) };
   return { world, store: ticketsOf(ownerChatId), sent, asked, pauses, round: localBot({ bot, world, pause: async (ms) => pauses.push(ms) }) };

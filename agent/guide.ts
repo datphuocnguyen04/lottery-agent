@@ -31,6 +31,7 @@ const PAGES: Record<string, { title: string; text: string }> = {
       "• The draw is over: at once.",
       `• The draw is still to come: I check every evening from ${RESULTS_OUT_AT} and write to you when there is a result.`,
       '• "No result yet" does not mean you lost. I keep checking.',
+      "• One month after its draw, a saved ticket is deleted, wins too.",
       "",
       "Results come from unofficial websites, and I can misread a digit. Check a ticket yourself before you throw it away.",
     ].join("\n"),

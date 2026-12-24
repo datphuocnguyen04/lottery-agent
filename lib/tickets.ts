@@ -68,6 +68,7 @@ const VIETLOTT_RULES: Record<VietlottGame, { picks: number; max: number; drawDay
 
 const ONE_DAY_MS = 86_400_000;
 const VIETNAM_OFFSET_MS = 7 * 3_600_000; // UTC+7 all year
+const KEEP_DAYS = 31; // never less than a calendar month
 
 /** The places that take turns to hold the one Northern draw of the day. */
 const NORTH_PLACES = ["north", "thudo", "hanoi", "quangninh", "bacninh", "haiphong", "namdinh", "thaibinh"];
@@ -146,6 +147,9 @@ export const HELP = [
 
 /** The same for identical tickets only, so each ticket is saved once, with a quantity. */
 export const ticketId = (t: Ticket) => [t.game, t.province, t.numbers, t.code, t.drawDate].join("|");
+
+/** When a saved ticket is old enough to delete: one month after its draw, in milliseconds like Date.now(). */
+export const keepUntil = ({ drawDate }: Ticket) => Date.parse(addDays(drawDate, KEEP_DAYS)) - VIETNAM_OFFSET_MS;
 
 export function combine(lots: Lot[]): Lot[] {
   const byId = new Map<string, Lot>();

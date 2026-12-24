@@ -46,6 +46,7 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 - **The place decides the region,** not a typed "XSMT" (`findPlace` in `lib/tickets.ts`). The `region` column in DynamoDB is only for people to read; the code uses `game`.
 - **Evening times stand in three places:** `RESULTS_OUT_AT`, `EVENING_TIMES` in `agent/local.ts`, and the schedules in the template.
 - **Open and finished tickets have different DynamoDB keys** (`group` = `open` or `done`), so a status change can mean moving the row (`agent/store.ts`).
+- **Saved tickets are deleted one month after their draw,** wins too (`keepUntil` in `lib/tickets.ts`). In DynamoDB that is the `expiresAt` field, so every write of a ticket must set it; AWS then needs up to a few days. The file store leaves old tickets out when it reads the file.
 - **Each person has their own part of the table.** `group` starts with their chat ID (`123#open`), except for the owner, whose tickets were there first (`open`). The chat ID must always come from Telegram's message, never from text that somebody typed. The group `people` holds everybody who has asked to use the bot.
 - **The owner is asked before a newcomer is saved.** The other way round, a failure in between would leave them waiting for an answer that nobody was asked for.
 - **Guests have a daily photo limit** (`GUEST_PHOTOS_A_DAY`), because the owner pays for reading photos. A photo is counted before Gemini gets it, and by its message, so a retry counts once.
@@ -53,6 +54,12 @@ EventBridge Scheduler (19:00, 20:00, 21:30 Vietnam time) ─────↗
 - **Each person has their own line in the queue,** so a message that fails holds up only its sender. Telegram's messages arrive in one group and are handed on to the group `secret.chatID`, in a new wrapper because the queue drops a second message with the same body. Messages in a person's group must never be queued again. The evening check is one queued task per person too.
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.
 - `MAX_TRIES` in `agent/bot.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
+
+## Branches
+
+- One branch at a time. Start the next one from `main` only after the last one is merged.
+- Related changes share one branch and one pull request. Fixes to an open pull request go on its branch.
+- Merge only with the owner's OK, because `main` is the live bot. GitHub deletes the branch after the merge; delete the local copy too.
 
 ## Deploying
 

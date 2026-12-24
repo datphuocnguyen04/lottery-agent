@@ -26,7 +26,7 @@ let worlds = 0;
 
 function world(items: PhotoItem[] = [], nowUtc = "2026-12-23T03:00:00Z") {
   const path = join(folder, `${++worlds}.json`);
-  const store = fileStore(path);
+  const store = fileStore(path, () => Date.parse(w.now));
   const rows = () => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")).rows as Row[]) : []);
   const w = {
     sent: [] as string[], log: [] as string[], aiCalls: 0, now: nowUtc, sitesUp: true, failMoves: false, failSend: false, rows, store,
