@@ -150,6 +150,13 @@ export const en = {
     blocked: (name: string, chat: string) => `🚫 ${name} is blocked: /allow_${chat}`,
   },
 
+  outage: {
+    started: "⚠️ The bot is not working right now. Your saved tickets are safe. I will write to you when it works again.",
+    over:
+      "✅ The bot works again. An answer to an earlier message can take up to 15 minutes. " +
+      "If there is still none after that, please send the message again.",
+  },
+
   guide: {
     introduction: "👋 Welcome! I check Vietnamese lottery tickets: XSMN, XSMT, XSMB, Mega 6/45 and Power 6/55.",
     howItWorks: [

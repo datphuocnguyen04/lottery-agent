@@ -48,6 +48,18 @@ test("Telegram: links have no preview, and a message can come without sound", as
   assert.deepEqual(bodies.map((b) => [b.disable_notification, b.link_preview_options.is_disabled]), [[false, true], [true, true]]);
 });
 
+test("Telegram: deliveries fail if they go elsewhere, or if messages are waiting after a recent error", async () => {
+  const url = "https://here.example/telegram";
+  const now = Date.now() / 1000;
+  const check = (hook: object) => telegram(TOKEN, fake([{ body: { ok: true, result: hook } }]).request, noPause).checkDelivery(url);
+  await check({ url, pending_update_count: 0 });
+  await check({ url, pending_update_count: 0, last_error_date: now - 60, last_error_message: "500" }); // delivered since
+  await check({ url, pending_update_count: 3, last_error_date: now - 86_400, last_error_message: "500" }); // these have just come in
+  await assert.rejects(check({ url: "", pending_update_count: 0 }), /somewhere else/);
+  await assert.rejects(check({ url: "https://there.example/telegram" }), /somewhere else/);
+  await assert.rejects(check({ url, pending_update_count: 1, last_error_date: now - 60, last_error_message: "500 Error" }), /cannot deliver messages: 500 Error/);
+});
+
 test("Telegram: a menu is for one person, for a language, or for everybody else", async () => {
   const { calls, request } = fake([1, 2, 3].map(() => ({ body: { ok: true, result: true } })));
   const bot = telegram(TOKEN, request, noPause);

@@ -3,8 +3,10 @@ import type { MenuEntry } from "./guide.ts";
 import type { MenuOwner } from "./people.ts";
 
 const MAX_TEXT = 4000; // Telegram allows 4096
+const JUST_NOW_SECONDS = 15 * 60;
 
 export type Telegram = ReturnType<typeof telegram>;
+export type WebhookInfo = { url?: string; pending_update_count?: number; last_error_date?: number; last_error_message?: string };
 
 /** The person has blocked the bot or deleted their Telegram account, so trying again does not help. */
 export class UnreachableError extends Error {}
@@ -66,6 +68,16 @@ export function telegram(token: string, request: typeof fetch = fetch, pause = (
     async send(chatId: string, text: string, { silent = false } = {}): Promise<void> {
       for (const part of splitText(text)) {
         await call("sendMessage", { chat_id: chatId, text: part, link_preview_options: { is_disabled: true }, disable_notification: silent });
+      }
+    },
+    /** Fails if Telegram does not deliver messages to this address. */
+    async checkDelivery(address: string): Promise<void> {
+      const hook = await call<WebhookInfo>("getWebhookInfo", {});
+      if (hook.url !== address) throw new Error("Telegram delivers the messages somewhere else");
+      // Telegram keeps showing its last error when everything works again. So it counts only while messages are waiting.
+      const secondsAgo = Date.now() / 1000 - (hook.last_error_date ?? 0);
+      if (hook.pending_update_count && secondsAgo < JUST_NOW_SECONDS) {
+        throw new Error(`Telegram cannot deliver messages: ${hook.last_error_message}`);
       }
     },
     /** Telegram looks for the person's own menu first, then for the one of their app's language, then for the rest. */

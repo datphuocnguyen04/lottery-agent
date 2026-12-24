@@ -148,6 +148,13 @@ export const vi: Texts = {
     blocked: (name, chat) => `🚫 ${name} đang bị chặn: /allow_${chat}`,
   },
 
+  outage: {
+    started: "⚠️ Bot đang gặp sự cố và tạm thời không hoạt động. Vé đã lưu của bạn vẫn an toàn. Mình sẽ nhắn khi bot hoạt động trở lại.",
+    over:
+      "✅ Bot đã hoạt động trở lại. Tin nhắn bạn gửi trước đó có thể mất đến 15 phút mới được trả lời. " +
+      "Nếu sau đó vẫn chưa thấy trả lời, bạn hãy gửi lại tin nhắn đó nhé.",
+  },
+
   guide: {
     introduction: "👋 Xin chào! Mình giúp bạn dò vé số: XSMN, XSMT, XSMB, Mega 6/45 và Power 6/55.",
     howItWorks: [

@@ -7,10 +7,11 @@
     "test": "node --test test/*.test.ts",
     "local": "node --env-file=.env agent/local.ts",
     "check": "tsc --noEmit -p .",
-    "build": "esbuild agent/handler.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/index.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\""
+    "build": "esbuild index=agent/handler.ts watcher=agent/watcher.ts --bundle --platform=node --target=node24 --format=esm --outdir=dist --out-extension:.js=.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\""
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "3.1197.0",
+    "@aws-sdk/client-lambda": "3.1197.0",
     "@aws-sdk/client-sqs": "3.1197.0",
     "@aws-sdk/client-ssm": "3.1197.0",
     "@aws-sdk/lib-dynamodb": "3.1197.0",

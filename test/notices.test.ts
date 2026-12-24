@@ -1,14 +1,14 @@
-// What everybody is told without asking: the news after an upgrade.
+// What everybody is told without asking: the news after an upgrade, and when the bot does not work.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { filePeople, fileStore } from "../agent/file-store.ts";
-import { tellNews } from "../agent/notices.ts";
+import { tellNews, watch } from "../agent/notices.ts";
 import { fillMenus, handleUpdate, type Access, type World } from "../agent/people.ts";
 import { UnreachableError } from "../agent/telegram.ts";
-import type { Language } from "../lib/texts/index.ts";
+import { TEXTS, type Language } from "../lib/texts/index.ts";
 import { NEWS } from "../lib/texts/news.ts";
 
 const OWNER = "1";
@@ -67,4 +67,60 @@ test("Upgrade: someone who cannot be reached does not keep the others from it, a
   w.unreachable = "";
   await tellNews(world);
   assert.deepEqual(w.sent.map(({ chat }) => chat), ["1", "3", "2"]);
+});
+
+/** Runs one check after another. Each is given by what is wrong with the bot, or null. */
+function watcher(world: World) {
+  const saved: number[] = [];
+  const failedChecks = { read: async () => saved.at(-1) ?? 0, save: async (count: number) => void saved.push(count) };
+  const check = async (...problems: (string | null)[]) => {
+    for (const problem of problems) await watch({ problem: async () => problem, failedChecks }, world);
+  };
+  return { saved, failedChecks, check };
+}
+
+test("Outage: everybody hears once that it has started and once that it is over, in their language", async (t) => {
+  const { w, world } = await setUp(t, { 1: ["allowed", "en"], 2: ["allowed", "vi"], 3: ["waiting", "vi"], 4: ["blocked", "vi"], 5: ["allowed"] });
+  const { check } = watcher(world);
+  const heard = () => w.sent.splice(0);
+  const everybody = (event: "started" | "over") => [
+    { chat: "1", text: TEXTS.en.outage[event], silent: true },
+    { chat: "2", text: TEXTS.vi.outage[event], silent: true },
+    { chat: "5", text: `${TEXTS.vi.outage[event]}\n\n${TEXTS.en.outage[event]}`, silent: true },
+  ];
+  await check("crashed", "crashed");
+  assert.deepEqual(heard(), everybody("started"));
+  await check("crashed", "crashed", "crashed");
+  assert.deepEqual(heard(), []);
+  await check(null);
+  assert.deepEqual(heard(), everybody("over"));
+  await check(null, "crashed", null);
+  assert.deepEqual(heard(), []);
+  await check("crashed", "crashed");
+  assert.deepEqual(heard(), everybody("started"));
+});
+
+test("Outage: while the bot works, nothing is saved, and single failed checks are not mentioned", async (t) => {
+  const { w, world } = await setUp(t);
+  const { check, saved } = watcher(world);
+  await check(null, null, null);
+  assert.deepEqual(saved, []);
+  await check("no answer", null, "no answer", null);
+  assert.deepEqual([w.sent, saved], [[], [1, 0, 1, 0]]);
+});
+
+test("Outage: a watcher that cannot find out alarms nobody", async (t) => {
+  const { w, world } = await setUp(t);
+  const { failedChecks, saved } = watcher(world);
+  const problem = async () => { throw new Error("not allowed to ask"); };
+  for (let i = 0; i < 3; i++) await assert.rejects(watch({ problem, failedChecks }, world), /not allowed/);
+  assert.deepEqual([w.sent, saved], [[], []]);
+});
+
+test("Outage: one person who cannot be reached does not keep it from the others", async (t) => {
+  const { w, world } = await setUp(t, { 2: ["allowed"], 3: ["allowed"] });
+  w.unreachable = "2";
+  const { check } = watcher(world);
+  await check("crashed", "crashed", "crashed", null);
+  assert.deepEqual(w.sent.map(({ chat }) => chat), ["1", "3", "1", "3"]);
 });

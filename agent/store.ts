@@ -1,6 +1,7 @@
 // Tickets and people in one DynamoDB table. The first part of every key is the group.
 //   Tickets of the owner: open, done, typed, photo. Of anyone else the same, with their chat ID in front: 123#open.
 //   Everyone who has asked to use the bot: people. What the bot remembers about them and the owner: settings.
+//   How the last checks of the watcher went: watcher.
 // Open and finished tickets live under two keys, so finding the open ones stays cheap however many finished
 // tickets there are, and always sees the newest changes.
 // DynamoDB deletes a row by itself after its expiresAt, but may take a few days for it.
@@ -11,6 +12,7 @@ import {
 import type { PhotoItem } from "../lib/photos.ts";
 import { keepUntil, regionCode, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
+import type { FailedChecks } from "./notices.ts";
 import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86400;
@@ -192,6 +194,19 @@ export function dynamoPeople(table: string, db: DynamoDBDocumentClient): People 
           ExpressionAttributeValues: Object.fromEntries(fields.map(([name, value]) => [`:${name}`, value])),
         }),
       );
+    },
+  };
+}
+
+export function dynamoFailedChecks(table: string, db: DynamoDBDocumentClient): FailedChecks {
+  const Key = { group: "watcher", id: "failed-checks" };
+  return {
+    async read() {
+      const found = await db.send(new GetCommand({ TableName: table, Key, ConsistentRead: true }));
+      return found.Item?.count ?? 0;
+    },
+    async save(count) {
+      await db.send(new PutCommand({ TableName: table, Item: { ...Key, count, changedAt: timestamp() } }));
     },
   };
 }

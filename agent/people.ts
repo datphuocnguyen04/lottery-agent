@@ -162,15 +162,17 @@ function describePeople(people: Person[], { people: texts }: Texts): string {
   return [texts.list, ...lines].join("\n\n");
 }
 
+type Users = Pick<World, "ownerChatId" | "people">;
+
 /** Everybody who may use the bot: the owner, and whoever was let in. */
-export async function userChats({ ownerChatId, people }: World): Promise<string[]> {
+export async function userChats({ ownerChatId, people }: Users): Promise<string[]> {
   const allowed = (await people.list()).filter(({ access }) => access === "allowed");
   return [ownerChatId, ...allowed.map(({ chat }) => chat)];
 }
 
 /** Trouble with one person, such as one who has blocked the bot, does not keep the others from it. */
-export async function forEverybody(what: string, world: World, action: (chat: string) => Promise<void>): Promise<void> {
-  for (const chat of await userChats(world)) {
+export async function forEverybody(what: string, users: Users, action: (chat: string) => Promise<void>): Promise<void> {
+  for (const chat of await userChats(users)) {
     await action(chat).catch((error: Error) => console.warn(`${what} failed for one person:`, error.message));
   }
 }
