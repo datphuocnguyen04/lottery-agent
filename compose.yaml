@@ -1,0 +1,11 @@
+# Runs the bot on this computer, without AWS. Start: docker compose up --build
+services:
+  bot:
+    build: { context: ., target: local }
+    env_file: .env
+    init: true
+    restart: on-failure:3
+    volumes: ["tickets:/app/data"]
+
+volumes:
+  tickets:
