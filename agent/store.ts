@@ -3,22 +3,23 @@
 //   Everyone who has asked to use the bot: people.
 // Open and finished tickets live under two keys, so finding the open ones stays cheap however many finished
 // tickets there are, and always sees the newest changes.
+// DynamoDB deletes a row by itself after its expiresAt, but may take a few days for it.
 import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
 import type { PhotoItem } from "../lib/photos.ts";
-import { regionCode, ticketId } from "../lib/tickets.ts";
+import { keepUntil, regionCode, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
 import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86400;
 const PEOPLE = "people";
 const statusGroup = (status: Status) => (isOpen(status) ? "open" : "done");
-const tomorrow = () => Math.floor(Date.now() / 1000) + ONE_DAY; // DynamoDB then deletes the item by itself
+const tomorrow = () => Math.floor(Date.now() / 1000) + ONE_DAY;
 const timestamp = () => new Date().toISOString();
 const fieldsOf = ({ status, ticket, result }: SavedLot) => ({
-  status, region: regionCode(ticket), ...ticket, result, changedAt: timestamp(),
+  status, region: regionCode(ticket), ...ticket, result, changedAt: timestamp(), expiresAt: keepUntil(ticket) / 1000,
 });
 
 /** The row as it was read. Tickets saved before quantities existed have none and count as one. */

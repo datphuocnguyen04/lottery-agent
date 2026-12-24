@@ -25,7 +25,7 @@ function setUp(t: TestContext) {
   const world: World = {
     ownerChatId: String(OWNER),
     people: filePeople(join(folder, "people.json")),
-    ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`)),
+    ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`), () => Date.parse(w.now)),
     send: async (chat, text) => {
       const failure = failing.get(Number(chat));
       if (failure) throw failure;

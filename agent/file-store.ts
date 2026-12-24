@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PhotoItem } from "../lib/photos.ts";
-import { ticketId } from "../lib/tickets.ts";
+import { keepUntil, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
 import type { People, Person } from "./people.ts";
 
@@ -51,7 +51,10 @@ export function fileStore(path: string, now = () => Date.now()): FileStore {
   const { read, change } = jsonFile<Data>(path, (saved) => ({
     ...saved,
     // Files from before quantities have an object of rows, each for one ticket.
-    rows: Object.values(saved.rows ?? {}).map((row) => ({ ...row, quantity: row.quantity ?? 1 })),
+    // Old tickets are left out here, so the next change deletes them from the file.
+    rows: Object.values(saved.rows ?? {})
+      .map((row) => ({ ...row, quantity: row.quantity ?? 1 }))
+      .filter((row) => keepUntil(row.ticket) > now()),
     photos: saved.photos ?? {},
     typed: saved.typed ?? {},
     photoDay: saved.photoDay ?? { day: "", ids: [] },

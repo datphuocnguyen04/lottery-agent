@@ -3,7 +3,7 @@
 //   DYNAMODB_ENDPOINT=http://localhost:8000 node --test test/store.test.ts
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -19,6 +19,8 @@ const lot = (numbers: string, quantity: number, status: Row["status"] = "waiting
 const held = (id: string, numbers: string, quantity: number): Row => ({ id, ...lot(numbers, quantity, "confirm") });
 const summary = async (store: Store) => (await store.open()).map((r) => `${r.ticket.numbers} ${r.status} ×${r.quantity}`).sort();
 
+const NOW = Date.parse("2026-12-24T03:00:00Z");
+const A_MONTH_AFTER_THE_DRAW = Date.parse("2027-01-29T00:00:00+07:00");
 const folder = mkdtempSync(join(tmpdir(), "lottery-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 let made = 0;
@@ -42,7 +44,7 @@ type Places = { ticketsOf(guest?: string): Store; people: People };
 const stores: Record<string, () => Promise<Places>> = {
   "File store": async () => {
     const path = join(folder, String(++made));
-    return { ticketsOf: (guest) => fileStore(`${path}-${guest}.json`), people: filePeople(`${path}.json`) };
+    return { ticketsOf: (guest) => fileStore(`${path}-${guest}.json`, () => NOW), people: filePeople(`${path}.json`) };
   },
   ...(client
     ? {
@@ -173,4 +175,29 @@ test("DynamoDB: the owner's tickets keep the keys they always had", { skip: !cli
   for (const guest of [undefined, "22"]) await dynamoStore(table, db, guest).addTyped("1", [lot("111111", 1), lot("222222", 1, "lost")]);
   const { Items = [] } = await db.send(new ScanCommand({ TableName: table }));
   assert.deepEqual(Items.map((i) => i.group).sort(), ["22#done", "22#open", "22#typed", "done", "open", "typed"]);
+});
+
+test("DynamoDB: every ticket row says when to delete it, one month after its draw", { skip: !client }, async () => {
+  const table = await dynamoTable(client!);
+  const db = DynamoDBDocumentClient.from(client!);
+  const store = dynamoStore(table, db, "22");
+  await store.addTyped("1", [lot("111111", 1), lot("222222", 1, "lost")]);
+  await store.hold([held("2-0", "333333", 1), held("2-1", "444444", 1)]);
+  await store.move((await store.open()).filter((r) => r.ticket.numbers === "444444"), "won", "prize");
+  const { Items = [] } = await db.send(new ScanCommand({ TableName: table }));
+  const tickets = Items.filter((i) => i.numbers);
+  assert.deepEqual(tickets.map((i) => i.status).sort(), ["confirm", "lost", "waiting", "won"]);
+  assert.ok(tickets.every((i) => i.expiresAt === A_MONTH_AFTER_THE_DRAW / 1000));
+});
+
+test("File store: one month after its draw a ticket is gone, from the file too", async () => {
+  const path = join(folder, `${++made}.json`);
+  let now = A_MONTH_AFTER_THE_DRAW - 1;
+  const store = fileStore(path, () => now);
+  await store.addTyped("1", [lot("111111", 1), lot("222222", 1, "won")]);
+  assert.deepEqual([await summary(store), await store.finished(ticket("222222"))], [["111111 waiting ×1"], 1]);
+  now = A_MONTH_AFTER_THE_DRAW;
+  assert.deepEqual([await summary(store), await store.finished(ticket("222222"))], [[], 0]);
+  store.setEvening("2027-01-29 19:00");
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).rows, []);
 });

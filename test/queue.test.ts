@@ -9,6 +9,7 @@ import type { World } from "../agent/people.ts";
 import { handleQueued, queueEvening } from "../agent/queue.ts";
 
 const SECRET = "s3cret";
+const NOW = new Date("2026-12-24T14:30:00Z");
 const update = (id: number, text = "Bến Tre 222222 29/12") => ({ update_id: 10, message: { text, chat: { id, type: "private" } } });
 
 function setUp(t: TestContext) {
@@ -19,11 +20,11 @@ function setUp(t: TestContext) {
   const world: World = {
     ownerChatId: "1",
     people: filePeople(join(folder, "people.json")),
-    ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`)),
+    ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`), () => NOW.getTime()),
     send: async (chat, text) => void sent.push(`${chat}: ${text}`),
     readPhoto: async () => { throw new Error("Gemini busy"); },
     download: async () => "",
-    now: () => new Date("2026-12-24T14:30:00Z"),
+    now: () => NOW,
   };
   const queue = { secret: SECRET, add: async (line: string, body: string) => queued.push({ line, body }) };
   const receive = (MessageGroupId: string, body: string, attempt = 1) =>
