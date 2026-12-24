@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { ChangeMessageVisibilityCommand, SQSClient } from "@aws-sdk/client-sqs";
 import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { eveningCheck, handleMessage, type Message, type Services } from "./bot.ts";
+import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { dynamoStore } from "./store.ts";
 import { telegram } from "./telegram.ts";
@@ -39,20 +40,6 @@ async function loadKeys(): Promise<Keys> {
   const keys = { botToken: read(names.botToken), geminiKey: read(names.geminiKey), webhookSecret: read(names.webhookSecret) };
   cached = { keys, until: Date.now() + 5 * 60_000 };
   return keys;
-}
-
-async function download(url: string, headers: Record<string, string> = {}): Promise<string> {
-  try {
-    const response = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; results-reader/1.0)", ...headers },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.ok) return await response.text();
-    console.warn("source failed", url, response.status);
-  } catch (error) {
-    console.warn("source failed", url, (error as Error).name);
-  }
-  return "";
 }
 
 function services(keys: Keys): Services {

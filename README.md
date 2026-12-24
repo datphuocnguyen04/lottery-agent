@@ -22,6 +22,25 @@ Results come from unofficial websites, and AI can misread a digit. Check a ticke
 3. It compares the tickets with two results websites and replies.
 4. After you answer "yes", wins and tickets waiting for a draw are saved in DynamoDB.
 
+## Run your own bot on your computer
+
+No AWS needed. You need [Docker](https://docs.docker.com/get-started/get-docker/) or Node.js 24.
+
+1. In Telegram, send `/newbot` to @BotFather and copy the bot token.
+2. Get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+3. Download the project:
+   ```
+   git clone https://github.com/datphuocnguyen04/lottery-agent.git
+   cd lottery-agent
+   ```
+4. Copy `.env.example` to `.env`, then put the token and the key in it. Keep `.env` private.
+5. Start the bot with `docker compose up --build`, or `npm run local` without Docker.
+6. Send your bot any message. The window shows your chat ID. Put it in `.env` as `OWNER_CHAT_ID`, stop the bot with Ctrl+C and start it again.
+
+The bot works only while it is running. If the computer was off in the evening, tickets are checked the next time it starts. Tickets are kept in the Docker volume `tickets`, or in `data/tickets.json` without Docker; `docker compose down -v` deletes that volume.
+
+Photos you send go to Google to be read. See Google's terms for how the free and paid Gemini plans use them.
+
 ## Develop
 
 Needs Node.js 24.
@@ -59,7 +78,13 @@ The workflow needs three repository secrets:
 
 ## First setup in AWS
 
+Only needed to run the bot all day without your own computer.
+
 1. Store three `SecureString` entries in Parameter Store: `/lottery-agent/telegram-bot-token`, `/lottery-agent/gemini-api-key` and `/lottery-agent/webhook-secret` (a long random text of letters and digits).
 2. Create the code bucket and the two roles.
 3. Create the `lottery-agent` stack from [`infra/template.yaml`](infra/template.yaml). `OwnerChatId` is the only Telegram chat the bot answers.
 4. Invoke the function with `{"setup":"connect"}` to connect the Telegram bot.
+
+## License
+
+[MIT](LICENSE)

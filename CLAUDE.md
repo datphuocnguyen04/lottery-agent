@@ -12,6 +12,7 @@ node --test test/bot.test.ts                                   # one file
 node --test --test-name-pattern="Dates are read" test/photos.test.ts   # one test
 npm run check                                                  # type check
 npm run build                                                  # bundle to dist/index.mjs
+npm run local                                                  # run without AWS, with settings from .env
 docker build --target check .                                  # type check and tests, as CI runs them
 ```
 
@@ -27,6 +28,7 @@ EventBridge Scheduler (19:30, 20:30, 21:30 Vietnam time) ─────↗
 - `lib/`: reading tickets, parsing results, deciding prizes, and `lookup`, which gets its download function passed in. No direct network access.
 - `agent/bot.ts`: every conversation. It has no network or clock either; everything comes in through the `Services` type, which is what `test/bot.test.ts` fakes.
 - `agent/handler.ts`: the only place that connects `bot.ts` to the real services.
+- `agent/local.ts`: the same bot without AWS, for other people to run. It asks Telegram for messages, keeps tickets in a file (`agent/file-store.ts`) and has its own evening clock. It must refuse a bot that already has a webhook, or it would take the live bot away from AWS.
 - `infra/template.yaml`: all AWS resources except the code bucket, the deploy role and the three SSM keys.
 
 ### Rules that span several files

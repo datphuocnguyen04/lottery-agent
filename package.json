@@ -1,9 +1,11 @@
 {
   "name": "lottery-agent",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "local": "node --env-file=.env agent/local.ts",
     "check": "tsc --noEmit -p .",
     "build": "esbuild agent/handler.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/index.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\""
   },
