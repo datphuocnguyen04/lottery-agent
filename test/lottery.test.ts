@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   buildReport, checkTraditional, checkVietlott, isComplete, mergeDraws, parseMinhNgoc, parsePage, parseRss, parseVietlott, type Outcome,
 } from "../lib/results.ts";
-import { parseTicketLine, provinceKey, vietnamDate, type Region, type Ticket } from "../lib/tickets.ts";
+import { parseTicketLine, provinceKey, vietnamClock, type Region, type Ticket } from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const TODAY = "2026-12-23";
@@ -161,7 +161,7 @@ test("Report wording and Vietnam date", () => {
   assert.match(text, /YOU WON\n\nBến Tre 776550, 22\/12\/2026\n• Special prize \(Đặc biệt\): 2,000,000,000 VND/);
   assert.match(text, /No prize:\n• Bến Tre 111111/);
   assert.match(text, /No result yet, I will check again:\n• Bến Tre 222222/);
-  assert.equal(vietnamDate("2026-12-23T18:00:00Z"), "2026-12-24");
+  assert.deepEqual(vietnamClock(new Date("2026-12-23T18:00:00Z")), { today: "2026-12-24", time: "01:00" });
 });
 
 test("Minh Ngọc: read by its own dates, and matches the other site", () => {

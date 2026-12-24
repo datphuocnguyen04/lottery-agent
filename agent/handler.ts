@@ -2,7 +2,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { ChangeMessageVisibilityCommand, SQSClient } from "@aws-sdk/client-sqs";
 import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
-import { eveningCheck, handleMessage, type Message, type Services } from "./bot.ts";
+import { eveningCheck, handleMessage, reportFailure, type Message, type Services } from "./bot.ts";
 import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { dynamoStore } from "./store.ts";
@@ -20,7 +20,7 @@ const env = (name: string): string => {
   return value;
 };
 
-const MAX_TRIES = 3; // the same as maxReceiveCount in the template
+const RETRY_AFTER_SECONDS = 60;
 const ssm = new SSMClient({});
 const sqs = new SQSClient({});
 
@@ -68,9 +68,7 @@ async function handleRecord(record: QueueRecord, keys: Keys): Promise<void> {
   try {
     await handleMessage(String(update.update_id), update.message, run);
   } catch (error) {
-    const tries = Number(record.attributes.ApproximateReceiveCount);
-    if (tries === 1) await run.send("⏳ Something is busy right now. I will try again in about a minute.").catch(() => {});
-    if (tries >= MAX_TRIES) await run.send("⚠️ I could not finish this message. Please send it again later.").catch(() => {});
+    await reportFailure(Number(record.attributes.ApproximateReceiveCount), run);
     throw error;
   }
 }
@@ -105,7 +103,7 @@ export async function handler(event: Event): Promise<unknown> {
   // Tries a photo without saving or sending anything.
   if (event.setup === "read") return services(keys).readPhoto(event.fileId ?? "");
   if (event.setup) return setup(event.setup, keys);
-  if (event.evening) return eveningCheck(event.last ?? false, services(keys));
+  if (event.evening) return eveningCheck({ last: event.last ?? false }, services(keys));
 
   const batchItemFailures: { itemIdentifier: string }[] = [];
   for (const record of event.Records ?? []) {
@@ -114,8 +112,9 @@ export async function handler(event: Event): Promise<unknown> {
     } catch (error) {
       console.error("message failed", (error as Error).message);
       batchItemFailures.push({ itemIdentifier: record.messageId });
-      const retry = new ChangeMessageVisibilityCommand({ QueueUrl: env("QUEUE_URL"), ReceiptHandle: record.receiptHandle, VisibilityTimeout: 60 });
-      await sqs.send(retry).catch(() => {}); // otherwise it is retried later, by the queue's own setting
+      const retry = new ChangeMessageVisibilityCommand({ QueueUrl: env("QUEUE_URL"), ReceiptHandle: record.receiptHandle, VisibilityTimeout: RETRY_AFTER_SECONDS });
+      // If this fails, the message is still retried, but later: after the queue's own waiting time.
+      await sqs.send(retry).catch((problem: Error) => console.warn("could not set the retry time:", problem.message));
     }
   }
   return { batchItemFailures };

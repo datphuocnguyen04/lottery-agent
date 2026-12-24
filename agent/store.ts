@@ -5,10 +5,10 @@ import {
   DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { PhotoItem } from "../lib/photos.ts";
-import type { Row, Status, Store } from "./bot.ts";
+import { isOpen, type Row, type Status, type Store } from "./bot.ts";
 
 const ONE_DAY = 86400;
-const groupOf = (status: Status) => (["confirm", "waiting", "waiting-photo"].includes(status) ? "open" : "done");
+const groupOf = (status: Status) => (isOpen(status) ? "open" : "done");
 const itemOf = (row: Row) => ({
   group: groupOf(row.status), id: row.id, status: row.status, ...row.ticket, result: row.result, changedAt: new Date().toISOString(),
 });

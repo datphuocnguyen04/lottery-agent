@@ -3,10 +3,9 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PhotoItem } from "../lib/photos.ts";
-import type { Row, Status, Store } from "./bot.ts";
+import { isOpen, type Row, type Store } from "./bot.ts";
 
 const ONE_DAY = 86_400_000;
-const isOpen = (status: Status) => ["confirm", "waiting", "waiting-photo"].includes(status);
 
 type Data = {
   rows: Record<string, Row>;

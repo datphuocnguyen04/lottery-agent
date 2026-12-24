@@ -42,7 +42,7 @@ EventBridge Scheduler (19:30, 20:30, 21:30 Vietnam time) ─────↗
 - **Open and finished tickets have different DynamoDB keys** (`group` = `open` or `done`), so a status change can mean moving the row (`agent/store.ts`).
 - **The queue's `MessageGroupId` is Telegram's secret header.** API Gateway copies it there and the handler compares it. Don't change it to a fixed value: that check is what proves a message came from Telegram.
 - **The bot token is part of every Telegram address,** so `agent/telegram.ts` never lets an address or a raw fetch error out.
-- `MAX_TRIES` in `agent/handler.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
+- `MAX_TRIES` in `agent/bot.ts` must equal `maxReceiveCount` in the template, and the queue's `VisibilityTimeout` should stay at least 6 times the Lambda timeout.
 
 ## Deploying
 

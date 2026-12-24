@@ -136,11 +136,11 @@ test("Evening: reports before deleting, deletes photo losses, keeps typed losses
   await handleMessage("3", { text: "Bến Tre 333333 22/12" }, services);
   w.now = "2026-12-22T12:30:00Z"; // 19:30 in Vietnam
   w.log.length = 0;
-  await eveningCheck(false, services);
+  await eveningCheck({ last: false }, services);
   assert.deepEqual(w.statuses(), ["333333 lost", "776550 won"]);
   assert.equal(w.log[0], "send");
   assert.equal(w.sent.length, 4);
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.equal(w.sent.length, 4); // nothing left to report
 });
 
@@ -149,9 +149,9 @@ test("Evening with late results: quiet until the last run, ticket stays open", a
   await handleMessage("1", { text: "Bến Tre 333333 22/12" }, services);
   w.now = "2026-12-22T12:30:00Z";
   w.sitesUp = false;
-  await eveningCheck(false, services);
+  await eveningCheck({ last: false }, services);
   assert.equal(w.sent.length, 1);
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.match(w.sent[1], /No result yet/);
   assert.deepEqual(w.statuses(), ["333333 waiting"]);
 });
@@ -160,6 +160,6 @@ test("Evening: unanswered photo tickets are mentioned on the last run", async ()
   const { w, services } = world([LOSS], "2026-12-22T03:00:00Z");
   await handleMessage("1", photo, services);
   w.now = "2026-12-22T14:30:00Z";
-  await eveningCheck(true, services);
+  await eveningCheck({ last: true }, services);
   assert.match(w.sent[1], /still waiting for your "yes" or "no"/);
 });

@@ -4,7 +4,7 @@ import {
   answerOf, confirmMessage, readPhotoItems, reminder, sortPhotoTickets, type Checked, type Held, type PhotoItem,
 } from "../lib/photos.ts";
 import { buildReport } from "../lib/results.ts";
-import { describeTicket, HELP, parseTicketLine, vietnamDate, type Ticket } from "../lib/tickets.ts";
+import { describeTicket, HELP, parseTicketLine, vietnamClock, type Ticket } from "../lib/tickets.ts";
 
 /**
  * confirm: read from a photo, waiting for "yes" or "no".
@@ -14,6 +14,9 @@ export type OpenStatus = "confirm" | "waiting" | "waiting-photo";
 export type DoneStatus = "won" | "lost" | "no-draw";
 export type Status = OpenStatus | DoneStatus;
 export type Row = Held & { id: string; status: Status };
+
+const OPEN: Status[] = ["confirm", "waiting", "waiting-photo"] satisfies OpenStatus[];
+export const isOpen = (status: Status) => OPEN.includes(status);
 
 export type Store = {
   /** Every ticket that is not finished. Must include rows added a moment ago. */
@@ -49,16 +52,12 @@ const EVENING = "I check every evening at 19:30.";
 const bullets = (tickets: Ticket[]) => tickets.map((t) => `• ${describeTicket(t)}`);
 const join = (parts: string[]) => parts.filter(Boolean).join("\n\n");
 
-function clock(now: Date): { today: string; time: string } {
-  return { today: vietnamDate(now.toISOString()), time: new Date(now.getTime() + 7 * 3600000).toISOString().slice(11, 16) };
-}
-
 /** Checks tickets whose draw is over; the others get outcome null. */
 async function check(tickets: Ticket[], services: Services): Promise<Checked[]> {
-  const { today, time } = clock(services.now());
+  const { today, time } = vietnamClock(services.now());
   const over = tickets.map((t) => drawIsOver(t.drawDate, today, time));
   const past = tickets.filter((_, i) => over[i]);
-  const outcomes = past.length > 0 ? await lookup(past, (_name, run) => run(), services.download) : [];
+  const outcomes = past.length > 0 ? await lookup(past, services.download) : [];
   let next = 0;
   return tickets.map((ticket, i) => ({ ticket, outcome: over[i] ? outcomes[next++] : null }));
 }
@@ -68,6 +67,18 @@ async function changeEach<T>(items: T[], change: (item: T) => Promise<void>): Pr
   const results = await Promise.allSettled(items.map(change));
   for (const r of results) if (r.status === "rejected") console.error("ticket change failed", r.reason);
   return results.map((r) => r.status === "fulfilled");
+}
+
+export const MAX_TRIES = 3; // the same as maxReceiveCount in the template
+
+/** Tells the owner after the first failure and after the last one. */
+export async function reportFailure(attempt: number, { send }: Pick<Services, "send">): Promise<void> {
+  try {
+    if (attempt === 1) await send("⏳ Something is busy right now. I will try again in about a minute.");
+    if (attempt >= MAX_TRIES) await send("⚠️ I could not finish this message. Please send it again later.");
+  } catch (error) {
+    console.error("could not tell the owner about a failure:", (error as Error).message);
+  }
 }
 
 /** id must be the same when the same message is delivered twice, so nothing is saved twice. */
@@ -92,7 +103,7 @@ async function handlePhoto(id: string, fileId: string, services: Services): Prom
     await store.keepPhotoRead(id, items); // a retry must not pay for reading the photo again
   }
 
-  const { tickets, problems } = readPhotoItems(items.slice(0, MAX_TICKETS), clock(services.now()).today);
+  const { tickets, problems } = readPhotoItems(items.slice(0, MAX_TICKETS), vietnamClock(services.now()).today);
   if (items.length > MAX_TICKETS) {
     problems.push(`• I read only ${MAX_TICKETS} of ${items.length} tickets. Please send the rest in another photo.`);
   }
@@ -164,7 +175,7 @@ async function handleYes(services: Services): Promise<void> {
 
 /** Typed tickets are all kept, with their result. */
 async function handleTyped(id: string, text: string, services: Services): Promise<void> {
-  const { today } = clock(services.now());
+  const { today } = vietnamClock(services.now());
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const tickets: Ticket[] = [];
   const problems: string[] = [];
@@ -206,13 +217,13 @@ async function handleTyped(id: string, text: string, services: Services): Promis
  * Runs at 19:30, 20:30 and 21:30. Each run reports what has been settled since the one before;
  * only the last one also mentions tickets that still have no result or no answer.
  */
-export async function eveningCheck(last: boolean, { store, send, download, now }: Services): Promise<void> {
-  const { today } = clock(now());
+export async function eveningCheck({ last }: { last: boolean }, { store, send, download, now }: Services): Promise<void> {
+  const { today } = vietnamClock(now());
   const rows = (await store.open()).filter((r) => r.ticket.drawDate <= today);
   const due = rows.filter((r) => r.status !== "confirm");
   const forgotten = rows.filter((r) => r.status === "confirm");
 
-  const outcomes = due.length > 0 ? await lookup(due.map((r) => r.ticket), (_name, run) => run(), download) : [];
+  const outcomes = due.length > 0 ? await lookup(due.map((r) => r.ticket), download) : [];
   const items = due.map((row, i) => ({ row, ticket: row.ticket, outcome: outcomes[i] }));
   const settled = items.filter((i) => i.outcome.status !== "pending");
   const shown = last ? items : settled;
