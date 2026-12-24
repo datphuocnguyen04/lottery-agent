@@ -1,18 +1,46 @@
-// Tickets in one file, for running the bot without AWS. Every change is read, made and written without a
-// pause in between, so changes that run at the same time cannot overwrite each other.
+// Tickets and people in files, for running the bot without AWS. Each person's tickets have their own file.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PhotoItem } from "../lib/photos.ts";
 import { ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
+import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86_400_000;
+
+/**
+ * Every change is read, made and written without a pause in between, so changes that run at the same time
+ * cannot overwrite each other. complete fills in what a missing or older file does not have.
+ */
+function jsonFile<T>(path: string, complete: (saved: Partial<T>) => T) {
+  function read(): T {
+    let text: string;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return complete({});
+      throw error;
+    }
+    return complete(JSON.parse(text) as Partial<T>); // a damaged file is an error, never "no tickets"
+  }
+  function change<R>(edit: (data: T) => R): R {
+    const data = read();
+    const result = edit(data);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(`${path}.new`, JSON.stringify(data, null, 1));
+    renameSync(`${path}.new`, path); // the old file stays whole until the new one is complete
+    return result;
+  }
+  return { read, change };
+}
 
 type Data = {
   rows: Row[];
   photos: Record<string, { items: PhotoItem[]; until: number }>;
   /** Typed messages that were added already, and until when to remember them. */
   typed: Record<string, number>;
+  /** The messages with photos of the last day that had any. */
+  photoDay: { day: string; ids: string[] };
   /** The last evening check that was finished. */
   evening?: string;
 };
@@ -20,26 +48,14 @@ type Data = {
 export type FileStore = Store & { evening(): string | undefined; setEvening(slot: string): void };
 
 export function fileStore(path: string, now = () => Date.now()): FileStore {
-  function read(): Data {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rows: [], photos: {}, typed: {} };
-      throw error;
-    }
-    const data = JSON.parse(text) as Partial<Data>; // a damaged file is an error, never "no tickets"
+  const { read, change } = jsonFile<Data>(path, (saved) => ({
+    ...saved,
     // Files from before quantities have an object of rows, each for one ticket.
-    const rows = Object.values(data.rows ?? {}).map((row) => ({ ...row, quantity: row.quantity ?? 1 }));
-    return { ...data, rows, photos: data.photos ?? {}, typed: data.typed ?? {} };
-  }
-  function change(edit: (data: Data) => void): void {
-    const data = read();
-    edit(data);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(`${path}.new`, JSON.stringify(data, null, 1));
-    renameSync(`${path}.new`, path); // the old file stays whole until the new one is complete
-  }
+    rows: Object.values(saved.rows ?? {}).map((row) => ({ ...row, quantity: row.quantity ?? 1 })),
+    photos: saved.photos ?? {},
+    typed: saved.typed ?? {},
+    photoDay: saved.photoDay ?? { day: "", ids: [] },
+  }));
 
   const isSame = (a: { id: string; status: Status }, b: { id: string; status: Status }) =>
     a.id === b.id && isOpen(a.status) === isOpen(b.status);
@@ -87,7 +103,36 @@ export function fileStore(path: string, now = () => Date.now()): FileStore {
         for (const [old, { until }] of Object.entries(data.photos)) if (until < now()) delete data.photos[old];
         data.photos[id] = { items, until: now() + ONE_DAY };
       }),
+    countPhoto: async (id, { day, limit }) =>
+      change((data) => {
+        if (data.photoDay.day !== day) data.photoDay = { day, ids: [] };
+        const { ids } = data.photoDay;
+        if (ids.includes(id)) return true;
+        if (ids.length >= limit) return false;
+        ids.push(id);
+        return true;
+      }),
     evening: () => read().evening,
     setEvening: (slot) => change((data) => void (data.evening = slot)),
+  };
+}
+
+export function filePeople(path: string): People {
+  const { read, change } = jsonFile<{ people: Person[] }>(path, ({ people = [] }) => ({ people }));
+  const find = (people: Person[], chat: string) => people.find((p) => p.chat === chat) ?? null;
+
+  return {
+    find: async (chat) => find(read().people, chat),
+    list: async () => read().people,
+    add: async (person) =>
+      change(({ people }) => {
+        if (!find(people, person.chat)) people.push(person);
+      }),
+    decide: async (chat, access) =>
+      change(({ people }) => {
+        const person = find(people, chat);
+        if (person) person.access = access;
+        return person;
+      }),
   };
 }

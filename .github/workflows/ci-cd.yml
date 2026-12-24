@@ -74,10 +74,11 @@ jobs:
             --role-arn "$STACK_ROLE" --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
             --parameter-overrides "CodeKey=$key"
       - name: The live bot answers
+        # Also fills Telegram's Menu button, so it always fits the deployed version.
         # This log is public, so only the verdict is printed.
         run: |
           agent=$(aws cloudformation describe-stacks --stack-name lottery-agent \
             --query "Stacks[0].Outputs[?OutputKey=='AgentName'].OutputValue" --output text)
           aws lambda invoke --function-name "$agent" --cli-binary-format raw-in-base64-out \
-            --payload '{"setup":"status"}' status.json > /dev/null
+            --payload '{"setup":"menu"}' status.json > /dev/null
           jq -e '.connectedHere == true' status.json

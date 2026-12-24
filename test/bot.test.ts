@@ -130,7 +130,7 @@ test("Typed tickets are all kept with their result; unreadable text gets help", 
   await handleMessage("1", { text: "Bến Tre 776550 22/12\nBến Tre 111111 22/12\nBến Tre 222222 29/12\nhello" }, services);
   assert.deepEqual(w.statuses(), ["111111 lost", "222222 waiting", "776550 won"]);
   assert.match(w.sent[0], /Not saved:\n• hello/);
-  await handleMessage("2", { text: "/start" }, services);
+  await handleMessage("2", { text: "hello" }, services);
   assert.match(w.sent[1], /one ticket per line/);
 });
 

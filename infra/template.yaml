@@ -4,7 +4,7 @@ Description: Lottery agent - reads ticket photos from Telegram, checks prizes, k
 Parameters:
   CodeBucket: { Type: String }
   CodeKey: { Type: String }
-  OwnerChatId: { Type: String, Description: The only Telegram chat the bot answers. }
+  OwnerChatId: { Type: String, Description: "The Telegram chat of the owner, who decides who else may use the bot." }
   GeminiModel: { Type: String, Default: gemini-3.5-flash-lite }
   KeyPrefix: { Type: String, Default: /lottery-agent }
 
@@ -26,7 +26,7 @@ Resources:
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
       DeletionProtectionEnabled: true
 
-  # ---- messages wait here, in order
+  # ---- messages wait here, in one line per person
   Messages:
     Type: AWS::SQS::Queue
     Properties:
@@ -65,7 +65,8 @@ Resources:
       RequestParameters:
         QueueUrl: !Ref Messages
         MessageBody: $request.body
-        # The agent compares this with its own copy. Strangers land in other groups, so they cannot hold up real messages.
+        # The agent compares this with its own copy, then hands the message on to its person's own group.
+        # Strangers land in other groups, so they cannot hold up real messages.
         MessageGroupId: $request.header.X-Telegram-Bot-Api-Secret-Token
   ApiRole:
     Type: AWS::IAM::Role
@@ -109,7 +110,7 @@ Resources:
       FunctionName: !Ref Agent
       BatchSize: 1
       FunctionResponseTypes: [ReportBatchItemFailures]
-      ScalingConfig: { MaximumConcurrency: 2 }
+      ScalingConfig: { MaximumConcurrency: 5 } # how many people are answered at the same time
   AgentRole:
     Type: AWS::IAM::Role
     Properties:
@@ -125,7 +126,7 @@ Resources:
                 Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
                 Resource: !GetAtt Tickets.Arn
               - Effect: Allow
-                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility, sqs:SendMessage]
                 Resource: !GetAtt Messages.Arn
               - Effect: Allow
                 Action: ssm:GetParameters

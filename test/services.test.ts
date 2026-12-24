@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readPhotoWithGemini } from "../agent/gemini.ts";
-import { splitText, telegram } from "../agent/telegram.ts";
+import { splitText, telegram, UnreachableError } from "../agent/telegram.ts";
 
 const TOKEN = "123:SECRET";
 const noPause = async () => {};
@@ -31,6 +31,12 @@ test("Telegram: busy is retried, a wrong request is not", async () => {
   const wrong = fake([{ status: 400, body: { ok: false, description: "chat not found" } }]);
   await assert.rejects(telegram(TOKEN, wrong.request, noPause).send("1", "hi"), /chat not found/);
   assert.equal(wrong.calls.length, 1);
+});
+
+test("Telegram: a person who blocked the bot is a case of its own, and is not tried again", async () => {
+  const { calls, request } = fake([{ status: 403, body: { ok: false, description: "Forbidden: bot was blocked by the user" } }]);
+  await assert.rejects(telegram(TOKEN, request, noPause).send("1", "hi"), UnreachableError);
+  assert.equal(calls.length, 1);
 });
 
 test("Telegram: a photo is opened with its type", async () => {

@@ -10,6 +10,8 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 - **Evening check:** tickets waiting for a draw are checked at 19:00, 20:00 and 21:30, Vietnam time.
 - **Regions:** the place on the ticket decides whether it is XSMN, XSMT or XSMB, and the region is saved with it. `XSMB 47422 22/12` works without a place, because the North has one draw a day.
 - **Games:** traditional lottery (North, Central, South), Mega 6/45 and Power 6/55.
+- **Other people:** you decide who else may use your bot. Everybody has their own tickets and results.
+- **Guide:** Start shows a welcome, and Telegram's Menu button explains photos, typing and results.
 
 Results come from unofficial websites, and AI can misread a digit. Check a ticket yourself before you throw it away.
 
@@ -20,9 +22,21 @@ Results come from unofficial websites, and AI can misread a digit. Check a ticke
 [SVG](docs/aws-architecture-diagram.svg) · [editable draw.io file](docs/aws-architecture-diagram.drawio)
 
 1. Telegram sends each message to API Gateway, which puts it in a queue and answers at once.
-2. The Lambda function takes messages one at a time, opens the photo and asks Gemini to read it.
+2. The Lambda function takes each person's messages one at a time, opens the photo and asks Gemini to read it.
 3. It compares the tickets with two results websites and replies.
 4. After you answer "yes", wins and tickets waiting for a draw are saved in DynamoDB.
+
+## Let other people use your bot
+
+1. Send them the link to your bot: `https://t.me/` followed by its username.
+2. They press Start. The bot tells them that it has asked you.
+3. You get a message with their name. Tap `/allow_…` or `/block_…` in it, and the bot tells them if you let them in.
+
+`/people` shows everybody who has asked, and lets you change your mind.
+
+- Nobody sees anybody else's tickets in the bot. But they are all stored in your database, or on your computer, so you could look at them there.
+- Their photos are read with your Gemini key. So each of them can send 20 photos a day. Typed tickets have no limit, and you have no limit at all.
+- Someone you block gets no more answers or results. Their saved tickets stay, in case you allow them again.
 
 ## Run your own bot on your computer
 
@@ -37,9 +51,9 @@ No AWS needed. You need [Docker](https://docs.docker.com/get-started/get-docker/
    ```
 4. Copy `.env.example` to `.env`, then put the token and the key in it. Keep `.env` private.
 5. Start the bot with `docker compose up --build`, or `npm run local` without Docker.
-6. Send your bot any message. The window shows your chat ID. Put it in `.env` as `OWNER_CHAT_ID`, stop the bot with Ctrl+C and start it again.
+6. Press Start in the chat with your bot. The window shows your chat ID. Put it in `.env` as `OWNER_CHAT_ID`, stop the bot with Ctrl+C and start it again.
 
-The bot works only while it is running. If the computer was off in the evening, tickets are checked the next time it starts. Tickets are kept in the Docker volume `tickets`, or in `data/tickets.json` without Docker; `docker compose down -v` deletes that volume.
+The bot works only while it is running. If the computer was off in the evening, tickets are checked the next time it starts. Tickets are kept in the Docker volume `tickets`, or in the folder `data` without Docker, with one file for each person; `docker compose down -v` deletes that volume.
 
 Photos you send go to Google to be read. See Google's terms for how the free and paid Gemini plans use them.
 
@@ -84,8 +98,8 @@ Only needed to run the bot all day without your own computer.
 
 1. Store three `SecureString` entries in Parameter Store: `/lottery-agent/telegram-bot-token`, `/lottery-agent/gemini-api-key` and `/lottery-agent/webhook-secret` (a long random text of letters and digits).
 2. Create the code bucket and the two roles.
-3. Create the `lottery-agent` stack from [`infra/template.yaml`](infra/template.yaml). `OwnerChatId` is the only Telegram chat the bot answers.
-4. Invoke the function with `{"setup":"connect"}` to connect the Telegram bot.
+3. Create the `lottery-agent` stack from [`infra/template.yaml`](infra/template.yaml). `OwnerChatId` is your own Telegram chat ID.
+4. Press Start in the chat with your bot, then invoke the function with `{"setup":"connect"}`. This connects the bot and fills its Menu button.
 
 ## License
 

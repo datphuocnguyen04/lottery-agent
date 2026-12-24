@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Row, Services } from "../agent/bot.ts";
-import { fileStore } from "../agent/file-store.ts";
+import type { Row } from "../agent/bot.ts";
+import { filePeople, fileStore } from "../agent/file-store.ts";
 import { checkFree, eveningDue, localBot } from "../agent/local.ts";
 
 function place(t: { after(fn: () => void): void }): string {
@@ -55,37 +55,63 @@ test("A bot that is connected elsewhere is never taken away", async () => {
 });
 
 function loop(t: Parameters<typeof place>[0], updates: object[], ownerChatId = "7") {
-  const store = fileStore(place(t));
+  const path = place(t);
+  const ticketsOf = (chat: string) => fileStore(`${path}-${chat}`);
   const sent: string[] = [];
   const asked: { offset?: number }[] = [];
   const pauses: number[] = [];
-  const services: Services = {
-    store, readPhoto: async () => { throw new Error("Gemini busy"); }, download: async () => "",
-    send: async (text) => void sent.push(text), now: () => new Date("2026-12-24T03:00:00Z"),
+  const world = {
+    ownerChatId, ticketsOf, people: filePeople(path),
+    readPhoto: async () => { throw new Error("Gemini busy"); }, download: async () => "",
+    send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), now: () => new Date("2026-12-24T03:00:00Z"),
   };
   const bot = { call: async (_: string, body: object) => (asked.push(body), updates.splice(0) as never) };
-  return { store, sent, asked, pauses, round: localBot({ bot, ownerChatId, store, services, pause: async (ms) => pauses.push(ms) }) };
+  return { world, store: ticketsOf(ownerChatId), sent, asked, pauses, round: localBot({ bot, world, pause: async (ms) => pauses.push(ms) }) };
 }
 
-test("Messages: the owner's ticket is saved, a stranger's is ignored, and Telegram is told they are done", async (t) => {
+const from = (id: number, content: object) => ({ update_id: id, message: { ...content, chat: { id, type: "private", first_name: "Lan" } } });
+
+test("Messages: the owner's ticket is saved, a stranger has to wait, and Telegram is told they are done", async (t) => {
   const text = "Bến Tre 776550 29/12";
-  const l = loop(t, [{ update_id: 4, message: { text, chat: { id: 8 } } }, { update_id: 5, message: { text, chat: { id: 7 } } }]);
+  const l = loop(t, [{ ...from(8, { text }), update_id: 4 }, { ...from(7, { text }), update_id: 5 }]);
   await l.round();
   await l.round();
   assert.deepEqual((await l.store.open()).map((r) => r.ticket.numbers), ["776550"]);
-  assert.equal(l.sent.length, 1);
+  assert.deepEqual(await l.world.ticketsOf("8").open(), []);
+  assert.deepEqual(l.sent.map((s) => s.slice(0, 2)), ["7:", "8:", "7:"]); // the owner is asked, the stranger waits, the ticket is saved
   assert.deepEqual(l.asked.map((a) => a.offset), [undefined, 6]);
 });
 
 test("Messages: a failure is tried three times, then the owner is told", async (t) => {
-  const l = loop(t, [{ update_id: 1, message: { photo: [{ file_id: "x" }], chat: { id: 7 } } }]);
+  const l = loop(t, [from(7, { photo: [{ file_id: "x" }] })]);
   await l.round();
   assert.deepEqual(l.pauses, [60_000, 60_000]);
   assert.match(l.sent.at(-1)!, /could not finish/);
 });
 
 test("Messages: without an owner nothing is answered or saved", async (t) => {
-  const l = loop(t, [{ update_id: 1, message: { text: "Bến Tre 776550 29/12", chat: { id: 7 } } }], "");
+  const l = loop(t, [from(7, { text: "Bến Tre 776550 29/12" })], "");
   await l.round();
   assert.deepEqual([l.sent, await l.store.open()], [[], []]);
+});
+
+test("Evening: trouble with one person's tickets is tried again without repeating the others'", async (t) => {
+  const l = loop(t, []);
+  await l.world.people.add({ chat: "8", name: "Lan", access: "allowed" });
+  const old: Row = { ...row("a", "confirm"), ticket: { ...row("a").ticket, drawDate: "2026-12-23" } };
+  await l.world.ticketsOf("7").hold([old]);
+  await l.world.ticketsOf("8").hold([old]);
+  // At 21:30 both have an unanswered photo ticket, and the first message to 8 fails.
+  let clock = "2026-12-24T14:30:00Z";
+  l.world.now = () => new Date(clock);
+  const send = l.world.send;
+  l.world.send = async () => { l.world.send = send; throw new Error("Telegram busy"); };
+  l.world.ticketsOf("7").setEvening("2026-12-24 21:30");
+  await l.round();
+  assert.deepEqual(l.sent, []);
+  clock = "2026-12-24T14:31:00Z";
+  await l.round();
+  await l.round();
+  assert.equal(l.sent.length, 1);
+  assert.match(l.sent[0], /^8: .*still waiting for your "yes" or "no"/);
 });

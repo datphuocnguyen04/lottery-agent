@@ -1,18 +1,22 @@
-// Where AWS starts the agent: queued Telegram messages, the evening schedule, and setup commands.
-import { timingSafeEqual } from "node:crypto";
-import { ChangeMessageVisibilityCommand, SQSClient } from "@aws-sdk/client-sqs";
+// Where AWS starts the agent: queued work, the evening schedule, and setup commands.
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { ChangeMessageVisibilityCommand, SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
-import { eveningCheck, handleMessage, reportFailure, type Message, type Services } from "./bot.ts";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
-import { dynamoStore } from "./store.ts";
+import { setMenu } from "./guide.ts";
+import type { World } from "./people.ts";
+import { handleQueued, queueEvening, type Queue, type QueueRecord } from "./queue.ts";
+import { dynamoPeople, dynamoStore } from "./store.ts";
 import { telegram } from "./telegram.ts";
 
-type QueueRecord = {
-  messageId: string; receiptHandle: string; body: string;
-  attributes: { MessageGroupId?: string; ApproximateReceiveCount: string };
+type SetupCommand = "status" | "menu" | "connect";
+type Event = {
+  Records?: (QueueRecord & { messageId: string; receiptHandle: string })[];
+  evening?: boolean; last?: boolean;
+  setup?: SetupCommand | "read"; fileId?: string;
 };
-type Event = { Records?: QueueRecord[]; evening?: boolean; last?: boolean; setup?: "status" | "connect" | "read"; fileId?: string };
 
 const env = (name: string): string => {
   const value = process.env[name];
@@ -23,6 +27,7 @@ const env = (name: string): string => {
 const RETRY_AFTER_SECONDS = 60;
 const ssm = new SSMClient({});
 const sqs = new SQSClient({});
+const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
 type Keys = { botToken: string; geminiKey: string; webhookSecret: string };
 let cached: { keys: Keys; until: number } | undefined;
@@ -42,45 +47,35 @@ async function loadKeys(): Promise<Keys> {
   return keys;
 }
 
-function services(keys: Keys): Services {
-  const bot = telegram(keys.botToken);
+function connectWorld({ botToken, geminiKey }: Keys): World {
+  const bot = telegram(botToken);
+  const table = env("TABLE_NAME");
+  const ownerChatId = env("OWNER_CHAT_ID");
   return {
-    store: dynamoStore(env("TABLE_NAME")),
-    readPhoto: async (fileId) => readPhotoWithGemini(await bot.openFile(fileId), { apiKey: keys.geminiKey, model: env("GEMINI_MODEL") }),
-    send: (text) => bot.send(env("OWNER_CHAT_ID"), text),
+    ownerChatId,
+    people: dynamoPeople(table, db),
+    ticketsOf: (chat) => dynamoStore(table, db, chat === ownerChatId ? undefined : chat),
+    readPhoto: async (fileId) => readPhotoWithGemini(await bot.openFile(fileId), { apiKey: geminiKey, model: env("GEMINI_MODEL") }),
+    send: bot.send,
     download,
     now: () => new Date(),
   };
 }
 
-function sameSecret(given: string, expected: string): boolean {
-  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-async function handleRecord(record: QueueRecord, keys: Keys): Promise<void> {
-  // API Gateway puts Telegram's secret header here. Anyone else calling the address does not know it.
-  if (!sameSecret(record.attributes.MessageGroupId ?? "", keys.webhookSecret)) return console.warn("ignored: not from Telegram");
-  const update = JSON.parse(record.body) as { update_id: number; message?: Message & { chat?: { id?: number } } };
-  if (!update.message || String(update.message.chat?.id) !== env("OWNER_CHAT_ID")) return console.warn("ignored: not the owner");
-
-  const run = services(keys);
-  try {
-    await handleMessage(String(update.update_id), update.message, run);
-  } catch (error) {
-    await reportFailure(Number(record.attributes.ApproximateReceiveCount), run);
-    throw error;
-  }
-}
+const connectQueue = ({ webhookSecret }: Keys): Queue => ({
+  secret: webhookSecret,
+  add: (line, body) => sqs.send(new SendMessageCommand({ QueueUrl: env("QUEUE_URL"), MessageGroupId: line, MessageBody: body })),
+});
 
 /** Runs inside AWS so that the bot token never has to leave it. */
-async function setup(command: "status" | "connect", keys: Keys): Promise<object> {
+async function setup(command: SetupCommand, keys: Keys): Promise<object> {
   const bot = telegram(keys.botToken);
   if (command === "connect") {
     await bot.call("setWebhook", {
       url: env("WEBHOOK_URL"), secret_token: keys.webhookSecret, allowed_updates: ["message"], max_connections: 1,
     });
   }
+  if (command === "connect" || command === "menu") await setMenu(bot, env("OWNER_CHAT_ID"));
   const [me, hook, ...pages] = await Promise.all([
     bot.call<{ username?: string }>("getMe", {}),
     bot.call<{ url?: string; pending_update_count?: number; last_error_message?: string }>("getWebhookInfo", {}),
@@ -100,15 +95,18 @@ async function setup(command: "status" | "connect", keys: Keys): Promise<object>
 
 export async function handler(event: Event): Promise<unknown> {
   const keys = await loadKeys();
+  const world = connectWorld(keys);
   // Tries a photo without saving or sending anything.
-  if (event.setup === "read") return services(keys).readPhoto(event.fileId ?? "");
+  if (event.setup === "read") return world.readPhoto(event.fileId ?? "");
   if (event.setup) return setup(event.setup, keys);
-  if (event.evening) return eveningCheck({ last: event.last ?? false }, services(keys));
+
+  const queue = connectQueue(keys);
+  if (event.evening) return queueEvening({ last: event.last ?? false }, queue, world);
 
   const batchItemFailures: { itemIdentifier: string }[] = [];
   for (const record of event.Records ?? []) {
     try {
-      await handleRecord(record, keys);
+      await handleQueued(record, queue, world);
     } catch (error) {
       console.error("message failed", (error as Error).message);
       batchItemFailures.push({ itemIdentifier: record.messageId });
