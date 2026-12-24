@@ -39,6 +39,15 @@ test("Telegram: a person who blocked the bot is a case of its own, and is not tr
   assert.equal(calls.length, 1);
 });
 
+test("Telegram: links have no preview, and a message can come without sound", async () => {
+  const { calls, request } = fake([1, 2].map(() => ({ body: { ok: true, result: {} } })));
+  const bot = telegram(TOKEN, request, noPause);
+  await bot.send("7", "hi");
+  await bot.send("7", "hi", { silent: true });
+  const bodies = calls.map(({ init }) => JSON.parse(init.body as string));
+  assert.deepEqual(bodies.map((b) => [b.disable_notification, b.link_preview_options.is_disabled]), [[false, true], [true, true]]);
+});
+
 test("Telegram: a menu is for one person, for a language, or for everybody else", async () => {
   const { calls, request } = fake([1, 2, 3].map(() => ({ body: { ok: true, result: true } })));
   const bot = telegram(TOKEN, request, noPause);

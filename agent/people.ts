@@ -1,6 +1,7 @@
 // Who may use the bot. Everybody writes to the same bot, the owner decides who gets in, and each person has
 // their own tickets, answers, evening results and language.
 import { languageOfApp, TEXTS, type Language, type Texts } from "../lib/texts/index.ts";
+import { NEWS } from "../lib/texts/news.ts";
 import { countWaiting, eveningCheck, handleMessage, type Message, type Services, type Store } from "./bot.ts";
 import { guidePage, menuFor, otherLanguageLine, welcome, type MenuEntry } from "./guide.ts";
 import { UnreachableError } from "./telegram.ts";
@@ -9,7 +10,7 @@ import { UnreachableError } from "./telegram.ts";
 export type Access = "waiting" | "allowed" | "blocked";
 export type Person = { chat: string; name: string; access: Access };
 /** What the bot remembers about somebody, the owner included. */
-export type Settings = { language?: Language };
+export type Settings = { language?: Language; newsSeen?: string };
 
 export type People = {
   find(chat: string): Promise<Person | null>;
@@ -35,7 +36,7 @@ export type World = Pick<Services, "readPhoto" | "download" | "now"> & {
   people: People;
   ticketsOf(chat: string): Store;
   /** Fails with UnreachableError if the person has blocked the bot. */
-  send(chat: string, text: string): Promise<void>;
+  send(chat: string, text: string, options?: { silent?: boolean }): Promise<void>;
   /** Telegram keeps a menu until it is replaced. */
   setMenu(menu: MenuEntry[], owner: MenuOwner): Promise<void>;
 };
@@ -94,7 +95,7 @@ export async function fillMenus(world: World): Promise<void> {
   const guest = { isOwner: false };
   await world.setMenu(menuFor(TEXTS.en, guest), { appLanguage: "" });
   await world.setMenu(menuFor(TEXTS.vi, guest), { appLanguage: "vi" });
-  for (const chat of await userChats(world)) await showMenu(chat, await savedLanguage(chat, world), world);
+  await forEverybody("filling the menu", world, async (chat) => showMenu(chat, await savedLanguage(chat, world), world));
 }
 
 async function askOwner(chat: Chat, texts: Texts, world: World): Promise<void> {
@@ -142,6 +143,7 @@ async function letIn({ chat, name }: Person, { people: toOwner }: Texts, world: 
     welcome(texts, { isOwner: false, waitingTickets: await countWaiting(world.ticketsOf(chat)) }),
     texts.people.photosADay(GUEST_PHOTOS_A_DAY),
   ].join("\n\n");
+  await world.people.saveSettings(chat, { newsSeen: NEWS.id }); // nothing is new to somebody who starts now
   try {
     await showMenu(chat, language, world);
     await world.send(chat, greeting);
@@ -164,6 +166,13 @@ function describePeople(people: Person[], { people: texts }: Texts): string {
 export async function userChats({ ownerChatId, people }: World): Promise<string[]> {
   const allowed = (await people.list()).filter(({ access }) => access === "allowed");
   return [ownerChatId, ...allowed.map(({ chat }) => chat)];
+}
+
+/** Trouble with one person, such as one who has blocked the bot, does not keep the others from it. */
+export async function forEverybody(what: string, world: World, action: (chat: string) => Promise<void>): Promise<void> {
+  for (const chat of await userChats(world)) {
+    await action(chat).catch((error: Error) => console.warn(`${what} failed for one person:`, error.message));
+  }
 }
 
 /** Tells the person after the first failure and after the last one. */

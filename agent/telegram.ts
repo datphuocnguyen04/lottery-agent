@@ -63,9 +63,9 @@ export function telegram(token: string, request: typeof fetch = fetch, pause = (
 
   return {
     call,
-    async send(chatId: string, text: string): Promise<void> {
+    async send(chatId: string, text: string, { silent = false } = {}): Promise<void> {
       for (const part of splitText(text)) {
-        await call("sendMessage", { chat_id: chatId, text: part, link_preview_options: { is_disabled: true } });
+        await call("sendMessage", { chat_id: chatId, text: part, link_preview_options: { is_disabled: true }, disable_notification: silent });
       }
     },
     /** Telegram looks for the person's own menu first, then for the one of their app's language, then for the rest. */

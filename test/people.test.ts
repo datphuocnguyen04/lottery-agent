@@ -259,7 +259,7 @@ test("A blocked person's language is neither saved nor answered", async (t) => {
   await say(LAN, "/start");
   await say(OWNER, "/block_2");
   w.menus.length = 0;
-  assert.deepEqual([await say(LAN, "/vi"), w.menus, await world.people.settings("2")], [[], [], { language: "en" }]);
+  assert.deepEqual([await say(LAN, "/vi"), w.menus, (await world.people.settings("2")).language], [[], [], "en"]);
 });
 
 test("A failure is told in the person's language, even if the saved one cannot be read", async (t) => {

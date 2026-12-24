@@ -5,12 +5,13 @@ import { GetParametersCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
+import { tellNews } from "./notices.ts";
 import { fillMenus, type World } from "./people.ts";
 import { handleQueued, queueEvening, type Queue, type QueueRecord } from "./queue.ts";
 import { dynamoPeople, dynamoStore } from "./store.ts";
 import { telegram } from "./telegram.ts";
 
-type SetupCommand = "status" | "menu" | "connect";
+type SetupCommand = "status" | "upgraded" | "connect";
 type Event = {
   Records?: (QueueRecord & { messageId: string; receiptHandle: string })[];
   evening?: boolean; last?: boolean;
@@ -75,7 +76,8 @@ async function setup(command: SetupCommand, keys: Keys, world: World): Promise<o
       url: env("WEBHOOK_URL"), secret_token: keys.webhookSecret, allowed_updates: ["message"], max_connections: 1,
     });
   }
-  if (command === "connect" || command === "menu") await fillMenus(world);
+  if (command !== "status") await fillMenus(world);
+  if (command === "upgraded") await tellNews(world);
   const [me, hook, ...pages] = await Promise.all([
     bot.call<{ username?: string }>("getMe", {}),
     bot.call<{ url?: string; pending_update_count?: number; last_error_message?: string }>("getWebhookInfo", {}),

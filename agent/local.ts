@@ -6,6 +6,7 @@ import { addDays, vietnamClock } from "../lib/tickets.ts";
 import { download } from "./download.ts";
 import { filePeople, fileStore, type FileStore } from "./file-store.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
+import { tellNews } from "./notices.ts";
 import { checkEvening, fillMenus, handleUpdate, MAX_TRIES, reportFailure, userChats, type Update, type World } from "./people.ts";
 import { telegram, type Telegram } from "./telegram.ts";
 
@@ -107,10 +108,9 @@ async function main(): Promise<void> {
   for (const chat of await userChats(world)) await world.ticketsOf(chat).open(); // stop now if a file is damaged
   await checkFree(bot);
   if (ownerChatId) {
-    // The bot works without it, so a problem here must not stop it.
-    await fillMenus(world).catch((problem: Error) =>
-      console.warn("The Menu button could not be filled. Press Start in the chat with your bot, then start this again.", problem.message),
-    );
+    // The bot works without these, so a problem here must not stop it.
+    await fillMenus(world).catch((problem: Error) => console.warn("The Menu button could not be filled:", problem.message));
+    await tellNews(world);
   }
 
   const round = localBot({ bot, world });

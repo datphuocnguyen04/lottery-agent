@@ -3,8 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { answerOf } from "../lib/photos.ts";
 import { languageOfApp, TEXTS } from "../lib/texts/index.ts";
+import { NEWS } from "../lib/texts/news.ts";
 
-const { en, vi } = TEXTS;
+const en = { ...TEXTS.en, news: NEWS.en };
+const vi = { ...TEXTS.vi, news: NEWS.vi };
 
 /** Every text with its place, such as "report.won". A text with values gets the same one for each. */
 function textsIn(value: unknown, place = ""): [string, string][] {

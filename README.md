@@ -15,6 +15,7 @@ A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or
 - **Other people:** you decide who else may use your bot. Everybody has their own tickets and results.
 - **Guide:** Start shows a welcome, and Telegram's Menu button explains photos, typing and results.
 - **Languages:** Vietnamese and English. The bot starts in the language of your Telegram app, and `/vi` or `/en` changes it. Everybody has their own.
+- **News:** after an upgrade, the bot tells everybody once what is new.
 
 Results come from unofficial websites, and AI can misread a digit. So every result comes with links to check it again: do that before you throw a ticket away.
 
