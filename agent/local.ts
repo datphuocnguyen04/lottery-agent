@@ -7,7 +7,8 @@ import { download } from "./download.ts";
 import { filePeople, fileStore, type FileStore } from "./file-store.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { tellNews } from "./notices.ts";
-import { checkEvening, fillMenus, handleUpdate, MAX_TRIES, reportFailure, userChats, type Update, type World } from "./people.ts";
+import { checkEvening, fillMenus, handleUpdate, MAX_TRIES, noteArrival, reportFailure, userChats, type Update, type World } from "./people.ts";
+import { PHOTO_PAUSE_MS, photoFileIn } from "./photos.ts";
 import { telegram, type Telegram } from "./telegram.ts";
 
 const EVENING_TIMES = [RESULTS_OUT_AT, "20:00", "21:30"]; // Vietnam time, the same as in the AWS template
@@ -63,7 +64,7 @@ export function localBot({ bot, world, pause = sleep }: {
     if (!world.ownerChatId) return console.log(`Message from chat ID ${chat}. If that is you, set OWNER_CHAT_ID=${chat} and start again.`);
     for (let attempt = 1; ; attempt++) {
       try {
-        return await handleUpdate(update, world);
+        return await handleUpdate(update, world, attempt);
       } catch (error) {
         console.error("message failed:", (error as Error).message);
         await reportFailure(attempt, update, world);
@@ -73,10 +74,20 @@ export function localBot({ bot, world, pause = sleep }: {
     }
   }
 
+  /** Every message that is waiting. Telegram may answer with the first photo of several, so those get a moment. */
+  async function waitingMessages(): Promise<Update[]> {
+    const ask = (timeout: number) => bot.call<Update[]>("getUpdates", { offset, timeout, allowed_updates: ["message"] });
+    const updates = await ask(15);
+    if (!updates.some(({ message }) => message && photoFileIn(message))) return updates;
+    await pause(PHOTO_PAUSE_MS);
+    return ask(0); // the same ones again, and what has arrived since
+  }
+
   /** The evening checks that are due, then every message that is waiting. */
   return async function round(): Promise<void> {
     if (world.ownerChatId) for (const chat of await userChats(world)) await evening(chat);
-    const updates = await bot.call<Update[]>("getUpdates", { offset, timeout: 15, allowed_updates: ["message"] });
+    const updates = await waitingMessages();
+    for (const update of updates) await noteArrival(update, world);
     for (const update of updates) {
       await answer(update);
       offset = update.update_id + 1; // tells Telegram, on the next call, that this one is done
@@ -104,6 +115,7 @@ async function main(): Promise<void> {
     send: bot.send,
     setMenu: bot.setMenu,
     now: () => new Date(),
+    pauseForPhotos: async () => {}, // each round has waited for them already
   };
   for (const chat of await userChats(world)) await world.ticketsOf(chat).open(); // stop now if a file is damaged
   await checkFree(bot);

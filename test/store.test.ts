@@ -110,6 +110,26 @@ for (const [name, create] of Object.entries(stores)) {
     assert.deepEqual([await store.photoRead("p"), await store.photoRead("other")], [[{ game: "north" }], null]);
   });
 
+  test(`${name}: photos are noted once, and marked with the answer that covers them`, async () => {
+    const { ticketsOf } = await create();
+    const store = ticketsOf("22");
+    const [a, b, c] = ["1", "2", "3"].map((id) => ({ id, fileId: `file-${id}` }));
+    for (const photo of [a, b]) await store.notePhoto(photo);
+    await store.answerTogether([a, c], "1"); // c was never noted
+    await store.notePhoto(a); // delivered again
+    const arrived = (await store.arrivedPhotos()).map((p) => `${p.id} ${p.fileId} ${p.answeredWith ?? "-"}`).sort();
+    assert.deepEqual(arrived, ["1 file-1 1", "2 file-2 -", "3 file-3 1"]);
+    assert.deepEqual(await ticketsOf().arrivedPhotos(), []);
+  });
+
+  test(`${name}: more held rows than one transaction takes`, async () => {
+    const store = (await create()).ticketsOf();
+    const rows = Array.from({ length: 120 }, (_, i) => held(`1-${i}`, String(100000 + i), 1));
+    await store.hold(rows);
+    await store.hold(rows);
+    assert.equal((await store.open()).length, 120);
+  });
+
   test(`${name}: two people with the same ticket and the same message number do not touch each other's`, async () => {
     const { ticketsOf } = await create();
     const [owner, guest] = [ticketsOf(), ticketsOf("22")];

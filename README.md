@@ -4,7 +4,7 @@
 
 A private Telegram bot for Vietnamese lottery tickets. Send it a photo of one or more tickets and it reads them, checks the prizes and keeps the winners.
 
-- **Photos:** Google Gemini reads every ticket in the picture. Finished draws are checked at once.
+- **Photos:** Google Gemini reads every ticket in the picture. Finished draws are checked at once. Photos sent together get one answer.
 - **Typed tickets:** one per line, such as `Bến Tre 776550 22/12` or `Mega 8 13 16 33 36 43 20/12`. Or several in one line with commas: `Bến Tre 776550, 776551 22/12`.
 - **Quantities:** identical tickets are saved once, with a quantity. In a photo they are counted; when typing, add `x2`. Sending more later adds to the total.
 - **Links:** every result names the pages to check it again: Minh Ngọc and xskt.com.vn for the traditional lottery, Minh Ngọc and Vietlott for Mega and Power.

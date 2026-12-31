@@ -113,11 +113,16 @@ export const en = {
     gaveUp: "⚠️ I could not finish this message. Please send it again later.",
     onlyPictures: "📷 I can only read pictures. Please send a photo, or type the ticket.",
     photoLimit: (limit: number) =>
-      `📷 You have sent ${limit} photos today, and that is the limit. Please type your tickets, or send this photo again tomorrow.`,
+      `📷 You have sent ${limit} photos today, and that is the limit. Please type your tickets, or send photos again tomorrow.`,
     fullPhoto: (max: number, found: number) => `• I read only ${max} of ${found} tickets. Please send the rest in another photo.`,
+    photoNumber: (position: number) => `Photo ${position}:`,
+    emptyPhoto: "• I found no ticket in it.",
+    photoFailed: "• I could not read this photo. Please send it again.",
+    photoOverLimit: (limit: number) => `• Not read, because ${limit} photos a day is the limit.`,
     onlyFirst: (max: number) => `• Only the first ${max} tickets were read.`,
     notChecked: "❌ Not checked:",
-    noTicketInPhoto: "📷 I could not read a ticket in this photo. Please type it instead.",
+    noTicketInPhotos: (photos: number) =>
+      `📷 I could not read a ticket in ${photos === 1 ? "this photo" : "these photos"}. Please type it instead.`,
     nothingToAnswer: "There are no photo tickets waiting for your answer.",
     again: (answer: string) => `⚠️ That did not work for these. Please reply "${answer}" again:`,
     dropped: "🗑 Dropped:",
@@ -176,7 +181,7 @@ export const en = {
         title: "📷 Check tickets with a photo",
         text: [
           "1. Lay the tickets flat, in good light. One photo can show several tickets.",
-          "2. Send me the photo. I answer with what I read and what has won.",
+          "2. Send me the photo, or several at once for one answer. I answer with what I read and what has won.",
           '3. Compare every digit with your tickets. Then reply "yes" to save them, or "no" to drop them.',
           "",
           "I keep only wins and tickets that are still waiting for a draw.",

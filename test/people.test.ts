@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Message } from "../agent/bot.ts";
 import { filePeople, fileStore } from "../agent/file-store.ts";
 import type { MenuEntry } from "../agent/guide.ts";
-import { checkEvening, fillMenus, GUEST_PHOTOS_A_DAY, handleUpdate, reportFailure, userChats, type MenuOwner, type World } from "../agent/people.ts";
+import { checkEvening, fillMenus, GUEST_PHOTOS_A_DAY, handleUpdate, noteArrival, reportFailure, userChats, type MenuOwner, type World } from "../agent/people.ts";
 import { UnreachableError } from "../agent/telegram.ts";
 import type { PhotoItem } from "../lib/photos.ts";
 
@@ -36,6 +36,7 @@ function setUp(t: TestContext) {
     readPhoto: async () => (w.aiCalls++, [ON_PHOTO]),
     download: async () => "",
     now: () => new Date(w.now),
+    pauseForPhotos: async () => {},
   };
   let updates = 0;
   const languages = new Map<number, string>(); // of each person's Telegram app
@@ -299,4 +300,17 @@ test("Someone who blocked the bot: the owner is told, and the evening keeps thei
   assert.deepEqual(await tickets(LAN), ["111111 waiting ×1"]);
   w.failing.set(LAN, new Error("Telegram busy"));
   await assert.rejects(checkEvening("2", { last: true }, world), /busy/);
+});
+
+test("Only photos of people who may use the bot are noted, and trouble with that stops nothing", async (t) => {
+  const { world, say, letIn } = setUp(t);
+  await letIn(LAN);
+  await say(MINH, "/start");
+  const arrive = (id: number, message: Message) => noteArrival({ update_id: 90, message: { ...message, chat: { id, type: "private" } } }, world);
+  for (const id of [OWNER, LAN, MINH, 4]) await arrive(id, PHOTO);
+  await arrive(OWNER, { text: TICKET });
+  const noted = await Promise.all([OWNER, LAN, MINH, 4].map(async (id) => (await world.ticketsOf(String(id)).arrivedPhotos()).length));
+  assert.deepEqual(noted, [1, 1, 0, 0]);
+  world.people.find = async () => { throw new Error("database busy"); };
+  await arrive(LAN, PHOTO);
 });

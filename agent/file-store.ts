@@ -5,6 +5,7 @@ import type { PhotoItem } from "../lib/photos.ts";
 import { keepUntil, ticketId } from "../lib/tickets.ts";
 import { isOpen, type Row, type SavedLot, type Status, type Store } from "./bot.ts";
 import type { People, Person, Settings } from "./people.ts";
+import type { ArrivedPhoto } from "./photos.ts";
 
 const ONE_DAY = 86_400_000;
 
@@ -37,6 +38,7 @@ function jsonFile<T>(path: string, complete: (saved: Partial<T>) => T) {
 type Data = {
   rows: Row[];
   photos: Record<string, { items: PhotoItem[]; until: number }>;
+  arrived: (ArrivedPhoto & { until: number })[];
   /** Typed messages that were added already, and until when to remember them. */
   typed: Record<string, number>;
   /** The messages with photos of the last day that had any. */
@@ -56,6 +58,7 @@ export function fileStore(path: string, now = () => Date.now()): FileStore {
       .map((row) => ({ ...row, quantity: row.quantity ?? 1 }))
       .filter((row) => keepUntil(row.ticket) > now()),
     photos: saved.photos ?? {},
+    arrived: (saved.arrived ?? []).filter(({ until }) => until > now()),
     typed: saved.typed ?? {},
     photoDay: saved.photoDay ?? { day: "", ids: [] },
   }));
@@ -100,6 +103,16 @@ export function fileStore(path: string, now = () => Date.now()): FileStore {
         addTo(data, { ticket: rows[0].ticket, quantity: rows.reduce((sum, row) => sum + row.quantity, 0), status, result });
       }),
     remove: async (row) => change((data) => takeOut(data, row)),
+    notePhoto: async (photo) =>
+      change(({ arrived }) => {
+        if (!arrived.some(({ id }) => id === photo.id)) arrived.push({ ...photo, until: now() + ONE_DAY });
+      }),
+    arrivedPhotos: async () => read().arrived.map(({ until, ...photo }) => photo),
+    answerTogether: async (photos, answeredWith) =>
+      change((data) => {
+        const marked = photos.map(({ id, fileId }) => ({ id, fileId, answeredWith, until: now() + ONE_DAY }));
+        data.arrived = [...data.arrived.filter((old) => !photos.some(({ id }) => id === old.id)), ...marked];
+      }),
     photoRead: async (id) => read().photos[id]?.items ?? null,
     keepPhotoRead: async (id, items) =>
       change((data) => {
