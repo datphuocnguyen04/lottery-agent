@@ -1,18 +1,19 @@
 // The texts of en.ts in Vietnamese. The bot calls itself "mình" and the person "bạn".
 import { RESULTS_OUT_AT } from "../lookup.ts";
+import type { ExampleDates } from "../tickets.ts";
 import type { Texts } from "./index.ts";
 
-const help = [
+const help = ({ tuesday, wednesday }: ExampleDates) => [
   "Gửi mỗi vé một dòng, kèm ngày xổ:",
-  "Bến Tre 776550 22/12",
-  "XSMT Đà Nẵng 123456 23/12",
-  "XSMB 47422 mã 8 22/12",
-  "Mega 8 13 16 33 36 43 20/12",
-  "Power 5 18 19 21 44 45 22/12",
+  `Bến Tre 776550 ${tuesday}`,
+  `XSMT Đà Nẵng 123456 ${wednesday}`,
+  `XSMB 47422 mã 8 ${tuesday}`,
+  `Mega 8 13 16 33 36 43 ${wednesday}`,
+  `Power 5 18 19 21 44 45 ${tuesday}`,
   "",
   "Hoặc nhiều vé trên một dòng, cách nhau bằng dấu phẩy:",
-  "Bến Tre 776550 22/12, Đà Nẵng 123456 23/12",
-  "Bến Tre 776550, 776551, 776552 22/12",
+  `Bến Tre 776550 ${tuesday}, Đà Nẵng 123456 ${wednesday}`,
+  `Bến Tre 776550, 776551, 776552 ${tuesday}`,
   "",
   "Không ghi ngày nghĩa là vé hôm nay. Nếu có nhiều vé giống nhau, ghi thêm x2, x3...",
 ].join("\n");
@@ -181,10 +182,10 @@ export const vi: Texts = {
       type: { title: "⌨️ Dò vé bằng cách nhập tay", text: help },
       vietlott: {
         title: "🎱 Dò vé Vietlott: Mega 6/45 và Power 6/55",
-        text: [
+        text: ({ tuesday, wednesday }: ExampleDates) => [
           "Gửi ảnh vé, hoặc nhập tên trò chơi, 6 số của bạn và ngày quay:",
-          "Mega 8 13 16 33 36 43 20/12",
-          "Power 5 18 19 21 44 45 22/12",
+          `Mega 8 13 16 33 36 43 ${wednesday}`,
+          `Power 5 18 19 21 44 45 ${tuesday}`,
           "",
           "• Mỗi dãy 6 số trên vé được tính là một vé. Khi nhập tay, hãy ghi mỗi dãy một dòng.",
           "• Mega quay vào thứ Tư, thứ Sáu và Chủ nhật, Power quay vào thứ Ba, thứ Năm và thứ Bảy.",

@@ -335,3 +335,41 @@ test("Yes after the draw settles the same tickets that were waiting", async () =
   assert.deepEqual(w.statuses(), ["111111 lost", "776550 won ×2"]);
   await assertEveningIsQuiet(both);
 });
+
+test("Yes finds a win but the answer cannot be sent: the retry still tells it", async () => {
+  const both = world([WIN], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", photo, services);
+  w.now = AFTER_LATE_RESULTS;
+  w.failSend = true;
+  await assert.rejects(handleMessage("2", { text: "yes" }, services));
+  assert.deepEqual(w.statuses(), ["776550 confirm"]);
+  w.failSend = false;
+  w.log.length = 0;
+  await handleMessage("2", { text: "yes" }, services);
+  assert.match(w.sent[1], /YOU WON/);
+  assert.match(w.sent[2], /Win saved/);
+  assert.deepEqual(w.log, ["send", "move", "send"]);
+  assert.deepEqual(w.statuses(), ["776550 won"]);
+});
+
+test("Yes to a ticket that has lost meanwhile: one message, nothing kept", async () => {
+  const { w, services } = world([LOSS], "2026-12-22T03:00:00Z");
+  await handleMessage("1", photo, services);
+  w.now = AFTER_LATE_RESULTS;
+  await handleMessage("2", { text: "yes" }, services);
+  assert.equal(w.sent.length, 2);
+  assert.match(w.sent[1], /No prize/);
+  assert.deepEqual(w.statuses(), []);
+});
+
+test("A photo ticket typed again after it lost: both copies are kept, as the total says", async () => {
+  const both = world([LOSS], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", photo, services);
+  await handleMessage("2", { text: "yes" }, services);
+  await resultsComeLate(both);
+  await handleMessage("3", TYPED_LOSS, services);
+  assert.match(w.sent[2], /In total you now have:\n• Bến Tre 111111, 22\/12\/2026 \(×2\)/);
+  assert.deepEqual(w.statuses(), ["111111 lost ×2"]);
+});
