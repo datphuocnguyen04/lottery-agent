@@ -90,6 +90,11 @@ test("Dates are read however the ticket prints them", () => {
   }
 });
 
+test("A Vietlott ticket prints its year with two digits", () => {
+  const { tickets, problems } = readPhotoItems([{ game: "power", province: "", numbers: "04 07 11 25 46 49", code: "", draw_date: "31/12/26" }], "2026-12-31");
+  assert.deepEqual([tickets[0]?.drawDate, problems], ["2026-12-31", []]);
+});
+
 test("Provinces are known by the longer names that tickets print", () => {
   const names = {
     "Bà Rịa Vũng Tàu": "vungtau", "BÀ RỊA - VŨNG TÀU": "vungtau", "Xổ số kiến thiết Vũng Tàu": "vungtau",

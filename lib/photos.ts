@@ -28,7 +28,8 @@ export function readPhotoItems(items: PhotoItem[], today: string): { tickets: Ti
     if (!["north", "province", "mega", "power"].includes(game)) return fail((t) => t.problem.otherGame);
     if (!numbers || /[^\d\s,.-]/.test(numbers)) return fail((t) => t.problem.unreadableNumber);
     // Typed tickets default to today. A photo must not: a wrong date would mean a wrong result.
-    if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(date)) return fail((t) => t.problem.unreadableDrawDate);
+    // The year must be there, but Vietlott prints only two digits of it: 31/12/26.
+    if (!/^\d{1,2}\/\d{1,2}\/(\d{4}|\d{2})$/.test(date)) return fail((t) => t.problem.unreadableDrawDate);
     // Traditional numbers may be printed with gaps ("009 825"); Vietlott gaps separate the picks.
     const clean = game === "mega" || game === "power" ? numbers.replace(/[^\d]+/g, " ") : numbers.replace(/\D/g, "");
     const code = game === "north" ? (text(item.code).match(/\d{1,2}/)?.[0] ?? "") : "";
