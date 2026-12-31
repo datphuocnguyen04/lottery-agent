@@ -179,6 +179,21 @@ export const vi: Texts = {
         ].join("\n"),
       },
       type: { title: "⌨️ Dò vé bằng cách nhập tay", text: help },
+      vietlott: {
+        title: "🎱 Dò vé Vietlott: Mega 6/45 và Power 6/55",
+        text: [
+          "Gửi ảnh vé, hoặc nhập tên trò chơi, 6 số của bạn và ngày quay:",
+          "Mega 8 13 16 33 36 43 20/12",
+          "Power 5 18 19 21 44 45 22/12",
+          "",
+          "• Mỗi dãy 6 số trên vé được tính là một vé. Khi nhập tay, hãy ghi mỗi dãy một dòng.",
+          "• Mega quay vào thứ Tư, thứ Sáu và Chủ nhật, Power quay vào thứ Ba, thứ Năm và thứ Bảy.",
+          "• Trùng từ 3 số trở lên là trúng thưởng.",
+          "• Mình chưa dò được các trò chơi Vietlott khác, và vé có nhiều hoặc ít hơn 6 số trong một dãy (vé Bao).",
+          "",
+          "Kết quả nào cũng kèm đường dẫn đến vietlott.vn để bạn tự dò lại.",
+        ].join("\n"),
+      },
       results: {
         title: "🕖 Khi nào bạn nhận kết quả",
         text: [

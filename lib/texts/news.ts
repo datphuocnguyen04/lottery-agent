@@ -6,15 +6,15 @@ import type { Language } from "./index.ts";
  * seen that id is told. A change that nobody notices leaves it as it is, and nobody is told anything.
  */
 export const NEWS: { id: string } & Record<Language, string> = {
-  id: "2026-12-31 vietlott photos",
+  id: "2026-12-31 vietlott guide",
   en: [
     "🆕 The bot has been upgraded:",
-    "• It now reads photos of Mega 6/45 and Power 6/55 tickets that print the year with two digits, such as 31/12/26.",
-    "• If it refused your photo because of the draw date, please send it again.",
+    "• New guide for Mega 6/45 and Power 6/55: /vietlott",
+    "• If you send a ticket again while it waits for its result, you now get one answer for all of them, not a second one in the evening.",
   ].join("\n"),
   vi: [
     "🆕 Bot vừa được nâng cấp:",
-    "• Bot đã đọc được ảnh vé Mega 6/45 và Power 6/55 in năm bằng hai chữ số, như 31/12/26.",
-    "• Nếu bot từng từ chối ảnh của bạn vì ngày xổ, hãy gửi lại ảnh đó.",
+    "• Có hướng dẫn mới cho Mega 6/45 và Power 6/55: /vietlott",
+    "• Nếu bạn gửi lại một vé đang chờ kết quả, giờ bạn chỉ nhận một câu trả lời cho tất cả, không bị nhắn lại vào buổi tối.",
   ].join("\n"),
 };

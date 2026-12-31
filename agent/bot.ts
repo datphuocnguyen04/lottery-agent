@@ -108,6 +108,36 @@ async function check(lots: Lot[], services: Services): Promise<Checked[]> {
   return lots.map(({ ticket, quantity }, i) => ({ ticket, quantity, outcome: over[i] ? outcomes[next++] : null }));
 }
 
+/** waiting: rows of the same ticket, sent earlier, that this result settles too. Empty if there is no result yet. */
+type CheckedWithWaiting = Checked & { waiting: Row[] };
+
+async function withWaiting(checked: Checked[], store: Store): Promise<CheckedWithWaiting[]> {
+  const open = await savedAndOpen(store);
+  return checked.map((c) => {
+    const hasResult = c.outcome !== null && c.outcome.status !== "pending";
+    return { ...c, waiting: hasResult ? open.filter((r) => ticketId(r.ticket) === ticketId(c.ticket)) : [] };
+  });
+}
+
+/** For the report: one result for all copies, so the evening check does not repeat it for the earlier ones. */
+const countWithWaiting = (checked: CheckedWithWaiting[]): Checked[] =>
+  checked.map(({ ticket, quantity, outcome, waiting }) => ({ ticket, quantity: quantity + total(waiting), outcome }));
+
+/**
+ * Closes saved tickets that have a result. Call it only after sending that result: if closing fails, the evening
+ * check repeats it, but a win is never missed.
+ */
+async function closeSettled(items: (Pick<Checked, "ticket" | "outcome"> & { rows: Row[] })[], { store, texts }: Services): Promise<void> {
+  await changeEach(items, async ({ rows, ticket, outcome }) => {
+    if (rows.length === 0 || outcome === null || outcome.status === "pending") return;
+    const onlyFromPhotos = rows.every((r) => r.status === "waiting-photo");
+    if (onlyFromPhotos && outcome.status !== "won") await Promise.all(rows.map((row) => store.remove(row)));
+    else await store.move(rows, outcome.status, buildReport([{ ticket, quantity: 1, outcome }], texts));
+  });
+}
+const closeWaiting = (checked: CheckedWithWaiting[], services: Services) =>
+  closeSettled(checked.map(({ waiting, ...c }) => ({ ...c, rows: waiting })), services);
+
 /** Runs one change per row and says which rows worked. */
 async function changeEach<T>(items: T[], change: (item: T) => Promise<void>): Promise<boolean[]> {
   const results = await Promise.allSettled(items.map(change));
@@ -147,11 +177,18 @@ async function handlePhoto(id: string, fileId: string, services: Services): Prom
   const trouble = titled(texts.answer.notChecked, problems.map((problem) => problem(texts)));
   if (tickets.length === 0) return send(join([texts.answer.noTicketInPhoto, trouble || texts.help]));
 
-  const { held, report } = sortPhotoTickets(await check(combine(tickets.map((ticket) => ({ ticket, quantity: 1 }))), services), texts);
-  if (held.length === 0) return send(join([report, trouble]));
+  const lots = combine(tickets.map((ticket) => ({ ticket, quantity: 1 })));
+  const checked = await withWaiting(await check(lots, services), store);
+  const { held } = sortPhotoTickets(checked, texts); // only what this photo shows needs a "yes"
+  const { report } = sortPhotoTickets(countWithWaiting(checked), texts);
+  if (held.length === 0) {
+    await send(join([report, trouble]));
+    return closeWaiting(checked, services);
+  }
   await store.hold(held.map((h, i) => ({ ...h, id: `${id}-${i}`, status: "confirm" })));
   const unconfirmed = (await store.open()).filter((r) => r.status === "confirm");
   await send(join([report, trouble, confirmMessage(await countSaved(groupByTicket(unconfirmed), store), texts)]));
+  await closeWaiting(checked, services);
 }
 
 async function handleNo({ store, send, texts }: Services): Promise<void> {
@@ -181,7 +218,7 @@ async function handleYes(services: Services): Promise<void> {
   const groups = await countSaved(groupByTicket(rows), services.store);
   // A draw may have finished since the photo was sent, so open tickets are checked again.
   const unchecked = groups.filter((g) => !g.result);
-  const checked = await check(unchecked, services);
+  const checked = await withWaiting(await check(unchecked, services), store);
   const keep: Decision[] = groups.filter((g) => g.result).map((group) => ({ group, status: "won", result: group.result }));
   const noWin: Row[] = [];
   checked.forEach((c, i) => {
@@ -197,7 +234,7 @@ async function handleYes(services: Services): Promise<void> {
   const waiting = saved("waiting-photo");
   await send(
     join([
-      sortPhotoTickets(checked, texts).report,
+      sortPhotoTickets(countWithWaiting(checked), texts).report,
       titled(answer.winSaved, saved("won")),
       titled(answer.waiting, waiting),
       waiting.length > 0 ? everyEvening : "",
@@ -206,6 +243,7 @@ async function handleYes(services: Services): Promise<void> {
   );
   // Deleted only after the person has seen the result.
   await changeEach(noWin, (row) => store.remove(row));
+  await closeWaiting(checked, services);
 }
 
 /** Typed tickets are all kept, with their result. */
@@ -226,10 +264,15 @@ async function handleTyped(id: string, text: string, services: Services): Promis
   if (lots.length === 0) return send(join([trouble, help]));
 
   const all = await check(combine(lots), services);
-  const checked = all.flatMap((c) => (c.outcome ? [{ ...c, outcome: c.outcome }] : []));
   const later = all.filter((c) => c.outcome === null);
   await store.addTyped(id, all.map((c) => typedLot(c, texts)));
+  const allWithWaiting = await withWaiting(all, store);
   const nowSaved = (await countSaved(all, store)).map(({ ticket, quantity, saved }) => ({ ticket, added: quantity, quantity: saved }));
+  // If a retry finds the result that the first try did not, this message's own tickets are among the waiting ones.
+  // They must not count twice, so never more than what is saved.
+  const checked = countWithWaiting(allWithWaiting).flatMap(({ ticket, quantity, outcome }, i) =>
+    outcome ? [{ ticket, quantity: Math.min(quantity, nowSaved[i].quantity), outcome }] : [],
+  );
   const hadBefore = nowSaved.filter(({ added, quantity }) => quantity > added);
   await send(
     join([
@@ -240,6 +283,7 @@ async function handleTyped(id: string, text: string, services: Services): Promis
       trouble,
     ]),
   );
+  await closeWaiting(allWithWaiting, services);
 }
 
 function typedLot({ ticket, quantity, outcome }: Checked, texts: Texts): SavedLot {
@@ -251,7 +295,8 @@ function typedLot({ ticket, quantity, outcome }: Checked, texts: Texts): SavedLo
  * Runs at 19:00, 20:00 and 21:30. Each run reports what has been settled since the one before;
  * only the last one also mentions tickets that still have no result or no answer.
  */
-export async function eveningCheck({ last }: { last: boolean }, { store, texts, send, download, now }: Services): Promise<void> {
+export async function eveningCheck({ last }: { last: boolean }, services: Services): Promise<void> {
+  const { store, texts, send, download, now } = services;
   const { today } = vietnamClock(now());
   const rows = (await store.open()).filter((r) => r.ticket.drawDate <= today);
   const due = groupByTicket(rows.filter((r) => r.status !== "confirm"));
@@ -264,12 +309,6 @@ export async function eveningCheck({ last }: { last: boolean }, { store, texts, 
   const report = join([shown.length > 0 ? buildReport(shown, texts) : "", last && forgotten.length > 0 ? reminder(forgotten, texts) : ""]);
   if (!report) return;
 
-  // Send first, then close the tickets: if closing fails you may hear twice, but never miss a win.
   await send(report);
-  await changeEach(settled, async ({ rows: same, ticket, outcome }) => {
-    if (outcome.status === "pending") return;
-    const onlyFromPhotos = same.every((r) => r.status === "waiting-photo");
-    if (onlyFromPhotos && outcome.status !== "won") await Promise.all(same.map((row) => store.remove(row)));
-    else await store.move(same, outcome.status, buildReport([{ ticket, quantity: 1, outcome }], texts));
-  });
+  await closeSettled(settled, services);
 }

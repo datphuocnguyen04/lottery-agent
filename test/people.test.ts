@@ -195,9 +195,9 @@ test("The Menu button lists commands that Telegram accepts and the bot explains,
   await fillMenus(world);
   assert.deepEqual(w.menus.map(({ owner }) => owner), [{ appLanguage: "" }, { appLanguage: "vi" }, { chat: "1" }]);
   const [everybody, vietnamese, owner] = w.menus.map(({ menu }) => menu.map((e) => e.command));
-  assert.deepEqual(everybody, ["help", "photo", "type", "results", "vi"]);
-  assert.deepEqual(vietnamese, ["help", "photo", "type", "results", "en"]);
-  assert.deepEqual(owner, ["help", "photo", "type", "results", "people", "vi"]);
+  assert.deepEqual(everybody, ["help", "photo", "type", "vietlott", "results", "vi"]);
+  assert.deepEqual(vietnamese, ["help", "photo", "type", "vietlott", "results", "en"]);
+  assert.deepEqual(owner, ["help", "photo", "type", "vietlott", "results", "people", "vi"]);
   for (const { command, description } of w.menus.flatMap(({ menu }) => menu)) {
     assert.match(command, /^[a-z0-9_]{1,32}$/);
     assert.ok(description.length > 0 && description.length <= 256);

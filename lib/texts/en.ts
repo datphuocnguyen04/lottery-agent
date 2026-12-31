@@ -182,6 +182,21 @@ export const en = {
         ].join("\n"),
       },
       type: { title: "⌨️ Check tickets by typing them", text: help },
+      vietlott: {
+        title: "🎱 Check Vietlott: Mega 6/45 and Power 6/55",
+        text: [
+          "Send a photo, or type the game, your 6 numbers and the draw date:",
+          "Mega 8 13 16 33 36 43 20/12",
+          "Power 5 18 19 21 44 45 22/12",
+          "",
+          "• Each line of 6 numbers on a ticket counts as one ticket. When you type, send each one on its own line.",
+          "• Mega is drawn on Wed, Fri and Sun, Power on Tue, Thu and Sat.",
+          "• You win from 3 matching numbers.",
+          "• I can't check other Vietlott games, or tickets with more or fewer than 6 numbers in a line (Bao).",
+          "",
+          "Every result comes with a link to vietlott.vn, so you can check it again yourself.",
+        ].join("\n"),
+      },
       results: {
         title: "🕖 When you get results",
         text: [
