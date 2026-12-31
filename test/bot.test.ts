@@ -236,3 +236,102 @@ test("Evening: the quantity stays with the win, and a ticket that was also typed
   assert.deepEqual(w.statuses(), ["111111 lost ×2", "776550 won ×2"]);
   assert.match(w.sent.at(-1)!, /Total for 2 tickets: 4,000,000,000 VND/);
 });
+
+const AFTER_LATE_RESULTS = "2026-12-22T12:25:00Z"; // 19:25 in Vietnam
+const TYPED_LOSS = { text: "Bến Tre 111111 22/12" };
+const TYPED_WIN = { text: "Bến Tre 776550 22/12" };
+
+/** Whatever was sent before still waits, because the 19:00 check found no results. */
+async function resultsComeLate({ w, services }: ReturnType<typeof world>) {
+  w.now = AFTER_LATE_RESULTS;
+  w.sitesUp = false;
+  await eveningCheck({ last: false }, services);
+  w.sitesUp = true;
+  w.log.length = 0;
+}
+async function assertEveningIsQuiet({ w, services }: ReturnType<typeof world>) {
+  const before = w.sent.length;
+  await eveningCheck({ last: true }, services);
+  assert.equal(w.sent.length, before);
+}
+
+test("Typed again while waiting: one result for both, sent before the first one is closed", async () => {
+  const both = world([], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", TYPED_LOSS, services);
+  await resultsComeLate(both);
+  await handleMessage("2", TYPED_LOSS, services);
+  assert.match(w.sent[1], /No prize:\n• Bến Tre 111111, 22\/12\/2026 \(×2\)/);
+  assert.deepEqual(w.log, ["send", "move"]);
+  assert.deepEqual(w.statuses(), ["111111 lost ×2"]);
+  await assertEveningIsQuiet(both);
+});
+
+test("Typed again, but the first one cannot be closed: the evening check repeats the win", async () => {
+  const both = world([], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", TYPED_WIN, services);
+  await resultsComeLate(both);
+  w.failMoves = true;
+  await handleMessage("2", TYPED_WIN, services);
+  assert.match(w.sent[1], /YOU WON on 2 tickets/);
+  assert.deepEqual(w.statuses(), ["776550 waiting", "776550 won"]);
+  w.failMoves = false;
+  await eveningCheck({ last: true }, services);
+  assert.match(w.sent[2], /YOU WON/);
+  assert.deepEqual(w.statuses(), ["776550 won ×2"]);
+});
+
+test("A retry that finds the result only the second time does not count its own ticket twice", async () => {
+  const { w, services } = world([], AFTER_LATE_RESULTS);
+  w.sitesUp = false;
+  w.failSend = true;
+  await assert.rejects(handleMessage("1", TYPED_LOSS, services));
+  w.sitesUp = true;
+  w.failSend = false;
+  await handleMessage("1", TYPED_LOSS, services);
+  assert.match(w.sent[0], /111111, 22\/12\/2026$/m);
+  assert.doesNotMatch(w.sent[0], /×|had these before/);
+  assert.deepEqual(w.statuses(), ["111111 lost"]);
+});
+
+test("A photo of tickets that were waiting: one result for both, and only the photo's win needs a yes", async () => {
+  const both = world([WIN, LOSS], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", { text: `${TYPED_WIN.text}\n${TYPED_LOSS.text}` }, services);
+  await resultsComeLate(both);
+  await handleMessage("2", photo, services);
+  assert.match(w.sent[1], /YOU WON on 2 tickets/);
+  assert.match(w.sent[1], /111111, 22\/12\/2026 \(×2\)/);
+  assert.match(w.sent[1], /×1 more, ×2 in total/);
+  assert.equal(w.log[0], "send");
+  assert.deepEqual(w.statuses(), ["111111 lost", "776550 confirm", "776550 won"]);
+  await handleMessage("3", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["111111 lost", "776550 won ×2"]);
+  await assertEveningIsQuiet(both);
+});
+
+test("A photo with only a waiting ticket that lost: the waiting photo ticket is deleted too", async () => {
+  const both = world([LOSS], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", photo, services);
+  await handleMessage("2", { text: "yes" }, services);
+  await resultsComeLate(both);
+  await handleMessage("3", photo, services);
+  assert.match(w.sent[2], /\(×2\)/);
+  assert.deepEqual(w.statuses(), []);
+  await assertEveningIsQuiet(both);
+});
+
+test("Yes after the draw settles the same tickets that were waiting", async () => {
+  const both = world([WIN, LOSS], "2026-12-22T03:00:00Z");
+  const { w, services } = both;
+  await handleMessage("1", { text: `${TYPED_WIN.text}\n${TYPED_LOSS.text}` }, services);
+  await handleMessage("2", photo, services);
+  await resultsComeLate(both);
+  await handleMessage("3", { text: "yes" }, services);
+  assert.match(w.sent[2], /YOU WON on 2 tickets/);
+  assert.match(w.sent[2], /111111, 22\/12\/2026 \(×2\)/);
+  assert.deepEqual(w.statuses(), ["111111 lost", "776550 won ×2"]);
+  await assertEveningIsQuiet(both);
+});
