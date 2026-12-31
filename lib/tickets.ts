@@ -123,6 +123,19 @@ export function makeDate(day: number, month: number, year: number): string | nul
   return date.toISOString().slice(0, 10);
 }
 
+const TUESDAY = 2; // counted from Sunday = 0
+
+/** Dates like "22/12" for the examples people may copy. */
+export type ExampleDates = { tuesday: string; wednesday: string };
+
+/** The next draws of every game in the examples: Bến Tre and Power on Tuesday, Đà Nẵng and Mega on Wednesday. */
+export function exampleDates(today: string): ExampleDates {
+  const daysToTuesday = (TUESDAY - new Date(today + "T00:00:00Z").getUTCDay() + 7) % 7;
+  const tuesday = addDays(today, daysToTuesday);
+  const dayAndMonth = (iso: string) => shortDate(iso).slice(0, 5);
+  return { tuesday: dayAndMonth(tuesday), wednesday: dayAndMonth(addDays(tuesday, 1)) };
+}
+
 /** Without a year, pick the year that puts the date nearest to today. */
 function resolveDate({ day, month, year }: { day: number; month: number; year: number | null }, today: string): string | null {
   if (year !== null) return makeDate(day, month, year < 100 ? 2000 + year : year);

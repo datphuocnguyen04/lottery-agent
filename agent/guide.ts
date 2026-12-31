@@ -1,5 +1,6 @@
 // What the bot explains about itself: the welcome, the guide pages and the list behind Telegram's Menu button.
 import type { Texts } from "../lib/texts/index.ts";
+import type { ExampleDates } from "../lib/tickets.ts";
 
 export type MenuEntry = { command: string; description: string };
 /** Only the owner sees the command that shows who may use the bot. */
@@ -25,9 +26,11 @@ export function welcome(texts: Texts, { isOwner, waitingTickets }: Reader & { wa
 }
 
 /** The guide page for a message such as "/photo", if there is one. */
-export function guidePage(message: string, { guide }: Texts): string | null {
+export function guidePage(message: string, { guide }: Texts, dates: ExampleDates): string | null {
   const page = Object.entries(guide.pages).find(([command]) => message === `/${command}`)?.[1];
-  return page ? `${page.title}\n\n${page.text}` : null;
+  if (!page) return null;
+  const text = typeof page.text === "string" ? page.text : page.text(dates);
+  return `${page.title}\n\n${text}`;
 }
 
 export const menuFor = (texts: Texts, reader: Reader): MenuEntry[] => [

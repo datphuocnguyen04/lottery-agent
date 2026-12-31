@@ -8,7 +8,7 @@ import {
 } from "../lib/results.ts";
 import { TEXTS } from "../lib/texts/index.ts";
 import {
-  describeLot, keepUntil, parseTicketLine, parseTypedLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket,
+  addDays, describeLot, exampleDates, keepUntil, parseTicketLine, parseTypedLine, provinceKey, regionCode, vietnamClock, type Region, type Ticket,
 } from "../lib/tickets.ts";
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
@@ -199,10 +199,20 @@ test("Commas inside one ticket still mean one ticket", () => {
   assert.deepEqual(typed("Mega 8, 13, 16, 33, 36, 20/12"), ["Mega 8, 13, 16, 33, 36, 20/12: a Mega 6/45 ticket needs 6 numbers, I found 5"]);
 });
 
-test("Every example in the help can be read, in both languages", () => {
-  const examples = [en, vi].flatMap(({ help }) => help.split("\n").filter((line) => line.includes("/12")));
-  assert.equal(examples.length, 14);
-  for (const line of examples) assert.ok(parseTypedLine(line, TODAY).every(({ parsed }) => "ticket" in parsed), line);
+test("Every example can be copied on any day: it names a coming draw, in both languages", () => {
+  const guides = [en, vi].flatMap(({ help, guide }) => [help, guide.pages.vietlott.text]);
+  for (let day = 0; day < 2 * 365; day++) {
+    const today = addDays(TODAY, day);
+    const examples = guides.flatMap((guide) => guide(exampleDates(today)).split("\n")).filter((line) => /\d\d\/\d\d$/.test(line));
+    assert.equal(examples.length, 18);
+    for (const { parsed } of examples.flatMap((line) => parseTypedLine(line, today))) {
+      if ("error" in parsed) assert.fail(`${today}: ${parsed.error(en)}`);
+      const { drawDate } = parsed.ticket;
+      assert.ok(drawDate >= today && drawDate <= addDays(today, 7), `${today}: ${drawDate}`);
+    }
+  }
+  assert.deepEqual(exampleDates("2026-12-22"), { tuesday: "22/12", wednesday: "23/12" });
+  assert.deepEqual(exampleDates("2026-12-23"), { tuesday: "29/12", wednesday: "30/12" });
 });
 
 test("Report wording and Vietnam date", () => {

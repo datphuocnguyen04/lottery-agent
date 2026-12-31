@@ -4,14 +4,18 @@ import assert from "node:assert/strict";
 import { answerOf } from "../lib/photos.ts";
 import { languageOfApp, TEXTS } from "../lib/texts/index.ts";
 import { NEWS } from "../lib/texts/news.ts";
+import { exampleDates } from "../lib/tickets.ts";
 
 const en = { ...TEXTS.en, news: NEWS.en };
 const vi = { ...TEXTS.vi, news: NEWS.vi };
 
+/** Stands for any value a text can take: a name, a number, a list or the dates of the examples. */
+const ANY_VALUE = Object.assign(["7"], exampleDates("2026-12-21"));
+
 /** Every text with its place, such as "report.won". A text with values gets the same one for each. */
 function textsIn(value: unknown, place = ""): [string, string][] {
   if (typeof value === "string") return [[place, value]];
-  if (typeof value === "function") return [[place, value(["7"], ["7"], ["7"])]];
+  if (typeof value === "function") return [[place, value(ANY_VALUE, ANY_VALUE, ANY_VALUE)]];
   return Object.entries(value as object).flatMap(([name, inner]) => textsIn(inner, place ? `${place}.${name}` : name));
 }
 

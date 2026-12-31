@@ -7,7 +7,7 @@ import {
 } from "../lib/photos.ts";
 import { buildReport } from "../lib/results.ts";
 import type { Texts } from "../lib/texts/index.ts";
-import { combine, describeLot, parseTypedLine, ticketId, vietnamClock, type Lot, type Ticket } from "../lib/tickets.ts";
+import { combine, describeLot, exampleDates, parseTypedLine, ticketId, vietnamClock, type Lot, type Ticket } from "../lib/tickets.ts";
 
 /**
  * confirm: read from a photo, waiting for "yes" or "no".
@@ -98,6 +98,8 @@ const join = (parts: string[]) => parts.filter(Boolean).join("\n\n");
 /** The lines under their title, or nothing if there are none. */
 const titled = (title: string, lines: string[]) => (lines.length > 0 ? [title, ...lines].join("\n") : "");
 
+const helpFrom = ({ texts, now }: Services) => texts.help(exampleDates(vietnamClock(now()).today));
+
 /** Checks tickets whose draw is over; the others get outcome null. */
 async function check(lots: Lot[], services: Services): Promise<Checked[]> {
   const { today, time } = vietnamClock(services.now());
@@ -125,18 +127,23 @@ const countWithWaiting = (checked: CheckedWithWaiting[]): Checked[] =>
 
 /**
  * Closes saved tickets that have a result. Call it only after sending that result: if closing fails, the evening
- * check repeats it, but a win is never missed.
+ * check repeats it, but a win is never missed. Copies that came only from photos are deleted if they lose, unless
+ * keepLosses says that the ticket has been typed as well.
  */
-async function closeSettled(items: (Pick<Checked, "ticket" | "outcome"> & { rows: Row[] })[], { store, texts }: Services): Promise<void> {
+async function closeSettled(
+  items: (Pick<Checked, "ticket" | "outcome"> & { rows: Row[] })[],
+  { store, texts }: Services,
+  { keepLosses = false } = {},
+): Promise<void> {
   await changeEach(items, async ({ rows, ticket, outcome }) => {
     if (rows.length === 0 || outcome === null || outcome.status === "pending") return;
     const onlyFromPhotos = rows.every((r) => r.status === "waiting-photo");
-    if (onlyFromPhotos && outcome.status !== "won") await Promise.all(rows.map((row) => store.remove(row)));
+    if (onlyFromPhotos && !keepLosses && outcome.status !== "won") await Promise.all(rows.map((row) => store.remove(row)));
     else await store.move(rows, outcome.status, buildReport([{ ticket, quantity: 1, outcome }], texts));
   });
 }
-const closeWaiting = (checked: CheckedWithWaiting[], services: Services) =>
-  closeSettled(checked.map(({ waiting, ...c }) => ({ ...c, rows: waiting })), services);
+const closeWaiting = (checked: CheckedWithWaiting[], services: Services, options?: { keepLosses: boolean }) =>
+  closeSettled(checked.map(({ waiting, ...c }) => ({ ...c, rows: waiting })), services, options);
 
 /** Runs one change per row and says which rows worked. */
 async function changeEach<T>(items: T[], change: (item: T) => Promise<void>): Promise<boolean[]> {
@@ -150,7 +157,7 @@ export async function handleMessage(id: string, message: Message, services: Serv
   if (message.photo?.length) return handlePhoto(id, message.photo.at(-1)!.file_id, services); // sizes go from small to large
   if (message.document) {
     if (message.document.mime_type?.startsWith("image/")) return handlePhoto(id, message.document.file_id, services);
-    return services.send(join([services.texts.answer.onlyPictures, services.texts.help]));
+    return services.send(join([services.texts.answer.onlyPictures, helpFrom(services)]));
   }
   const answer = answerOf(message.text ?? "");
   if (answer === "yes") return handleYes(services);
@@ -165,7 +172,7 @@ async function handlePhoto(id: string, fileId: string, services: Services): Prom
   let items = await store.photoRead(id);
   if (!items) {
     if (photosPerDay !== undefined && !(await store.countPhoto(id, { day: today, limit: photosPerDay }))) {
-      return send(join([texts.answer.photoLimit(photosPerDay), texts.help]));
+      return send(join([texts.answer.photoLimit(photosPerDay), helpFrom(services)]));
     }
     items = await services.readPhoto(fileId);
     await store.keepPhotoRead(id, items); // a retry must not pay for reading the photo again
@@ -175,7 +182,7 @@ async function handlePhoto(id: string, fileId: string, services: Services): Prom
   const found = items.length;
   if (found > MAX_TICKETS) problems.push(({ answer }) => answer.fullPhoto(MAX_TICKETS, found));
   const trouble = titled(texts.answer.notChecked, problems.map((problem) => problem(texts)));
-  if (tickets.length === 0) return send(join([texts.answer.noTicketInPhoto, trouble || texts.help]));
+  if (tickets.length === 0) return send(join([texts.answer.noTicketInPhoto, trouble || helpFrom(services)]));
 
   const lots = combine(tickets.map((ticket) => ({ ticket, quantity: 1 })));
   const checked = await withWaiting(await check(lots, services), store);
@@ -228,28 +235,30 @@ async function handleYes(services: Services): Promise<void> {
     else noWin.push(...group.rows);
   });
 
+  // Sent before anything changes: if sending fails, the tickets still wait for a "yes" and the retry finds them.
+  const { report } = sortPhotoTickets(countWithWaiting(checked), texts);
+  if (report) await send(report);
+
   const done = await changeEach(keep, (k) => store.move(k.group.rows, k.status, k.result));
+  await changeEach(noWin, (row) => store.remove(row));
+  await closeWaiting(checked, services);
+
   const saved = (status: Status) =>
     keep.filter((k, i) => done[i] && k.status === status).map((k) => `• ${describeAgain(k.group, texts)}`);
   const waiting = saved("waiting-photo");
-  await send(
-    join([
-      sortPhotoTickets(countWithWaiting(checked), texts).report,
-      titled(answer.winSaved, saved("won")),
-      titled(answer.waiting, waiting),
-      waiting.length > 0 ? everyEvening : "",
-      titled(answer.again(yes), bullets(keep.filter((_, i) => !done[i]).map((k) => k.group))),
-    ]),
-  );
-  // Deleted only after the person has seen the result.
-  await changeEach(noWin, (row) => store.remove(row));
-  await closeWaiting(checked, services);
+  const whatWasSaved = join([
+    titled(answer.winSaved, saved("won")),
+    titled(answer.waiting, waiting),
+    waiting.length > 0 ? everyEvening : "",
+    titled(answer.again(yes), bullets(keep.filter((_, i) => !done[i]).map((k) => k.group))),
+  ]);
+  if (whatWasSaved) await send(whatWasSaved);
 }
 
 /** Typed tickets are all kept, with their result. */
 async function handleTyped(id: string, text: string, services: Services): Promise<void> {
   const { store, send, texts } = services;
-  const { answer, help, everyEvening } = texts;
+  const { answer, everyEvening } = texts;
   const { today } = vietnamClock(services.now());
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const typed = lines.flatMap((line) => parseTypedLine(line, today));
@@ -261,7 +270,7 @@ async function handleTyped(id: string, text: string, services: Services): Promis
   }
   if (typed.length > MAX_TICKETS) problems.push(answer.onlyFirst(MAX_TICKETS));
   const trouble = titled(answer.notSaved, problems);
-  if (lots.length === 0) return send(join([trouble, help]));
+  if (lots.length === 0) return send(join([trouble, helpFrom(services)]));
 
   const all = await check(combine(lots), services);
   const later = all.filter((c) => c.outcome === null);
@@ -283,7 +292,7 @@ async function handleTyped(id: string, text: string, services: Services): Promis
       trouble,
     ]),
   );
-  await closeWaiting(allWithWaiting, services);
+  await closeWaiting(allWithWaiting, services, { keepLosses: true });
 }
 
 function typedLot({ ticket, quantity, outcome }: Checked, texts: Texts): SavedLot {

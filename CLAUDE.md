@@ -41,13 +41,13 @@ EventBridge Scheduler (every 10 minutes) → Lambda (agent/watcher.ts) → asks 
 
 - **"Pending" is never "lost".** `download` returns `""` on any failure, and `lookup` turns missing, unfinished or conflicting results into `pending`, which is checked again later. A Gemini answer that is cut off is an error, not "no tickets".
 - **Results come from two websites** (Minh Ngọc, and xskt.com.vn as page and feed). `mergeDraws` drops draws where they disagree and marks those only one site has. The parsers match each table on its own date, because page titles and feed dates are sometimes wrong.
-- **Photo tickets and typed tickets are stored differently.** Photo tickets are held as `confirm` until the person says "yes", then become `won` or `waiting-photo`, and are deleted if they don't win. Typed tickets are all kept, with their result.
+- **Photo tickets and typed tickets are stored differently.** Photo tickets are held as `confirm` until the person says "yes", then become `won` or `waiting-photo`, and are deleted if they don't win. Typed tickets are all kept, with their result, and so are photo copies of a ticket that is typed as well.
 - **No text for people outside `lib/texts/`.** Both files must have every text: the type check finds a missing one, `test/texts.test.ts` a forgotten translation. Code that reads tickets or decides prizes knows no language. It returns a key of the texts or a `Say`, and the text is picked when it is sent.
 - **Each person has their own language:** the one of their Telegram app at first, then what they choose with `/vi` or `/en`. Questions to the owner are in the owner's language. The Menu button is per person too, and is replaced before the new language is saved, so a retry repeats both.
 - **A change that people notice needs a new `NEWS`** (`lib/texts/news.ts`): a new id and a text in both languages. After the deploy everybody is told once. With the old id nobody is told anything.
 - **The watcher asks the agent `{"heartbeat":true}` every ten minutes.** Two failures in a row are an outage: everybody is told once, and once more when it is over. A watcher that cannot find out, such as without permission to ask, must fail and tell nobody. Keep the heartbeat cheap: no result pages, no Gemini. Asking more often would use up the 20,000 keys a month that AWS decrypts for free.
 - **What Gemini returns goes through `parseTicketLine`,** so photos pass the same checks as typed text. Unlike typed tickets, a photo without a readable date is refused, not assumed to be today.
-- **Send before deleting.** Results are sent to the person before losing tickets are removed, so a failure can repeat a message but never hide a result. The same goes for a ticket sent again while an earlier copy is still open: one report counts all copies, and only then are the earlier ones closed, so the evening check does not repeat it.
+- **Send before deleting.** Results are sent to the person before losing tickets are removed, so a failure can repeat a message but never hide a result. The same goes for a ticket sent again while an earlier copy is still open: one report counts all copies, and only then are the earlier ones closed, so the evening check does not repeat it. For the same reason, "yes" sends a result it has just found before it saves anything.
 - **A ticket is saved once, with a quantity** (`ticketId` in `lib/tickets.ts`). Later messages add to it, so every store change must be all-or-nothing and count once: held photo rows are deleted in the same transaction that adds their quantity, and typed messages leave a marker for a day. Rows without a quantity, from before 24/12/2026, count as one.
 - **Messages can arrive twice.** Held rows and markers are named after Telegram's `update_id`, and what Gemini read is kept for a day, so a retry saves nothing twice and doesn't pay for the photo again.
 - **The place decides the region,** not a typed "XSMT" (`findPlace` in `lib/tickets.ts`). The `region` column in DynamoDB is only for people to read; the code uses `game`.
@@ -66,7 +66,8 @@ EventBridge Scheduler (every 10 minutes) → Lambda (agent/watcher.ts) → asks 
 
 - One branch at a time. Start the next one from `main` only after the last one is merged.
 - Related changes share one branch and one pull request. Fixes to an open pull request go on its branch.
-- Merge only with the owner's OK, because `main` is the live bot. GitHub deletes the branch after the merge; delete the local copy too.
+- Merge only with the owner's OK, because `main` is the live bot. Do not delete a branch after its merge, neither on GitHub nor here.
+- Keep branches simple: a short, plain name and one topic each.
 
 ## Deploying
 

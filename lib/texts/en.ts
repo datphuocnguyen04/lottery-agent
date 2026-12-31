@@ -1,18 +1,19 @@
 // Everything the bot writes, in English. vi.ts has the same texts in Vietnamese, and the type check finds a missing one.
 import { RESULTS_OUT_AT } from "../lookup.ts";
+import type { ExampleDates } from "../tickets.ts";
 import type { Language } from "./index.ts";
 
-const help = [
+const help = ({ tuesday, wednesday }: ExampleDates) => [
   "Send one ticket per line, with the draw date:",
-  "Bến Tre 776550 22/12",
-  "XSMT Đà Nẵng 123456 23/12",
-  "XSMB 47422 mã 8 22/12",
-  "Mega 8 13 16 33 36 43 20/12",
-  "Power 5 18 19 21 44 45 22/12",
+  `Bến Tre 776550 ${tuesday}`,
+  `XSMT Đà Nẵng 123456 ${wednesday}`,
+  `XSMB 47422 mã 8 ${tuesday}`,
+  `Mega 8 13 16 33 36 43 ${wednesday}`,
+  `Power 5 18 19 21 44 45 ${tuesday}`,
   "",
   "Or several in one line, with commas:",
-  "Bến Tre 776550 22/12, Đà Nẵng 123456 23/12",
-  "Bến Tre 776550, 776551, 776552 22/12",
+  `Bến Tre 776550 ${tuesday}, Đà Nẵng 123456 ${wednesday}`,
+  `Bến Tre 776550, 776551, 776552 ${tuesday}`,
   "",
   "No date means today. For several identical tickets, add x2, x3...",
 ].join("\n");
@@ -184,10 +185,10 @@ export const en = {
       type: { title: "⌨️ Check tickets by typing them", text: help },
       vietlott: {
         title: "🎱 Check Vietlott: Mega 6/45 and Power 6/55",
-        text: [
+        text: ({ tuesday, wednesday }: ExampleDates) => [
           "Send a photo, or type the game, your 6 numbers and the draw date:",
-          "Mega 8 13 16 33 36 43 20/12",
-          "Power 5 18 19 21 44 45 22/12",
+          `Mega 8 13 16 33 36 43 ${wednesday}`,
+          `Power 5 18 19 21 44 45 ${tuesday}`,
           "",
           "• Each line of 6 numbers on a ticket counts as one ticket. When you type, send each one on its own line.",
           "• Mega is drawn on Wed, Fri and Sun, Power on Tue, Thu and Sat.",

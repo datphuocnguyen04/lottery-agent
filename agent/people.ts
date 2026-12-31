@@ -2,6 +2,7 @@
 // their own tickets, answers, evening results and language.
 import { languageOfApp, TEXTS, type Language, type Texts } from "../lib/texts/index.ts";
 import { NEWS } from "../lib/texts/news.ts";
+import { exampleDates, vietnamClock } from "../lib/tickets.ts";
 import { countWaiting, eveningCheck, handleMessage, type Message, type Services, type Store } from "./bot.ts";
 import { guidePage, menuFor, otherLanguageLine, welcome, type MenuEntry } from "./guide.ts";
 import { UnreachableError } from "./telegram.ts";
@@ -119,7 +120,7 @@ type Reader = { chat: string; texts: Texts };
 
 async function answerCommand(text: string, { chat, texts }: Reader, world: World): Promise<string> {
   const isOwner = chat === world.ownerChatId;
-  const answer = (isOwner ? await answerOwner(text, texts, world) : null) ?? guidePage(text, texts);
+  const answer = (isOwner ? await answerOwner(text, texts, world) : null) ?? guidePage(text, texts, exampleDates(vietnamClock(world.now()).today));
   return answer ?? welcome(texts, { isOwner, waitingTickets: await countWaiting(world.ticketsOf(chat)) });
 }
 
