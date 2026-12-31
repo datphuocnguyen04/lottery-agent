@@ -52,6 +52,7 @@ function world(items: PhotoItem[] = [], nowUtc = "2026-12-23T03:00:00Z") {
     },
     download: async (url) => (w.sitesUp ? sites(url) : ""),
     now: () => new Date(w.now),
+    pauseForPhotos: async () => {},
   };
   return { w, services };
 }
@@ -372,4 +373,121 @@ test("A photo ticket typed again after it lost: both copies are kept, as the tot
   await handleMessage("3", TYPED_LOSS, services);
   assert.match(w.sent[2], /In total you now have:\n• Bến Tre 111111, 22\/12\/2026 \(×2\)/);
   assert.deepEqual(w.statuses(), ["111111 lost ×2"]);
+});
+
+/** Photos sent together: all are noted before the first one is answered. Each name stands for a file and its tickets. */
+async function album(contents: Record<string, PhotoItem[] | Error>, nowUtc?: string) {
+  const { w, services } = world([], nowUtc);
+  const read: string[] = [];
+  services.readPhoto = async (fileId) => {
+    read.push(fileId);
+    const content = contents[fileId];
+    if (content instanceof Error) throw content;
+    return content;
+  };
+  const files = Object.keys(contents);
+  const note = (i: number) => services.store.notePhoto({ id: String(i + 1), fileId: files[i] });
+  const answer = (i: number, isLastTry = false) =>
+    handleMessage(String(i + 1), { photo: [{ file_id: files[i] }] }, { ...services, isLastTry });
+  return { w, services, read, note, answer };
+}
+
+test("Several photos sent together get one answer, and one yes saves them all", async () => {
+  const { w, services, read, note, answer } = await album({ a: [WIN], b: [LOSS, FUTURE], c: [FUTURE] });
+  for (const i of [0, 1, 2]) await note(i);
+  for (const i of [0, 1, 2]) await answer(i);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0], /YOU WON[^]*776550[^]*111111[^]*222222, 29\/12\/2026 \(×2\)[^]*Reply "yes"/);
+  assert.deepEqual(read, ["a", "b", "c"]);
+  await handleMessage("4", { text: "yes" }, services);
+  assert.deepEqual(w.statuses(), ["222222 waiting-photo ×2", "776550 won"]);
+});
+
+test("Photos that arrive while the bot waits are taken along, a later one gets its own answer", async () => {
+  const { w, services, note, answer } = await album({ a: [WIN], b: [FUTURE], c: [LOSS], late: [LOSS] });
+  await note(0);
+  let next = 1;
+  services.pauseForPhotos = async () => { if (next < 3) await note(next++); };
+  await answer(0);
+  await note(3);
+  for (const i of [1, 2, 3]) await answer(i);
+  assert.equal(w.sent.length, 2);
+  assert.match(w.sent[0], /776550[^]*111111[^]*222222/);
+  assert.match(w.sent[1], /111111/);
+});
+
+test("Photos sent together, tried again: read once, held once, and none is left out", async () => {
+  const { w, read, note, answer } = await album({ a: [FUTURE], b: [FUTURE] });
+  for (const i of [0, 1]) await note(i);
+  w.failSend = true;
+  await assert.rejects(answer(0));
+  w.failSend = false;
+  for (const i of [0, 1]) await answer(i);
+  assert.deepEqual([w.sent.length, read, w.statuses()], [1, ["a", "b"], ["222222 confirm ×2"]]);
+});
+
+test("One photo that cannot be read is tried again, and in the end the others are answered without it", async () => {
+  const { w, read, note, answer } = await album({ a: [WIN], b: new Error("Gemini: answer is incomplete"), c: [] });
+  for (const i of [0, 1, 2]) await note(i);
+  await assert.rejects(answer(0), /incomplete/);
+  assert.deepEqual(w.sent, []);
+  await answer(0, true);
+  for (const i of [1, 2]) await answer(i);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0], /776550[^]*Photo 2:\n• I could not read this photo[^\n]*\nPhoto 3:\n• I found no ticket/);
+  assert.deepEqual(read, ["a", "b", "c", "b"]);
+});
+
+test("No photo can be read: that is a failure on the last try too", async () => {
+  const { note, answer } = await album({ a: new Error("Gemini busy"), b: new Error("Gemini busy") });
+  for (const i of [0, 1]) await note(i);
+  await assert.rejects(answer(0, true), /busy/);
+});
+
+test("More photos than fit into one answer: the rest gets the next one", async () => {
+  const names = Array.from({ length: 22 }, (_, i) => `p${i}`);
+  const { w, read, note, answer } = await album(Object.fromEntries(names.map((name) => [name, [LOSS]])));
+  for (const i of names.keys()) await note(i);
+  for (const i of names.keys()) await answer(i);
+  assert.equal(w.sent.length, 2);
+  assert.match(w.sent[0], /×20/);
+  assert.match(w.sent[1], /×2\)/);
+  assert.deepEqual(read, names);
+});
+
+test("The daily limit is reached in the middle of several photos: the others are answered", async () => {
+  const { w, services, read, note, answer } = await album({ a: [WIN], b: [LOSS] });
+  services.photosPerDay = 1;
+  for (const i of [0, 1]) await note(i);
+  await answer(0);
+  assert.equal(read.length, 1);
+  assert.match(w.sent[0], /776550[^]*Photo 2:\n• Not read, because 1 photos a day/);
+});
+
+test("Photos that never finish reading: a clean failure first, then the others are answered in time", async () => {
+  const names = ["hangs", ...Array.from({ length: 7 }, (_, i) => `p${i}`)];
+  const { w, services, note, answer } = await album(Object.fromEntries(names.map((name) => [name, [WIN]])));
+  const { readPhoto } = services;
+  services.readPhoto = (fileId) => (fileId === "hangs" ? new Promise(() => {}) : readPhoto(fileId));
+  services.readingTimeMs = 300;
+  for (const i of names.keys()) await note(i);
+  await assert.rejects(answer(0), /no time left/);
+  assert.deepEqual(w.sent, []);
+  await answer(0, true);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0], /YOU WON on 7 tickets[^]*Photo 1:\n• I could not read this photo/);
+});
+
+test("Somebody who keeps sending photos does not wait for ever, and every photo is answered", async () => {
+  const names = Array.from({ length: 9 }, (_, i) => `p${i}`);
+  const { w, services, read, note, answer } = await album(Object.fromEntries(names.map((name) => [name, [LOSS]])));
+  await note(0);
+  let next = 1;
+  services.pauseForPhotos = async () => { if (next < names.length) await note(next++); };
+  await answer(0);
+  assert.equal(w.sent.length, 1);
+  while (next < names.length) await note(next++);
+  for (const i of names.keys()) if (i > 0) await answer(i);
+  assert.equal(w.sent.length, 2);
+  assert.deepEqual(read, names);
 });

@@ -26,6 +26,7 @@ function setUp(t: TestContext) {
     readPhoto: async () => { throw new Error("Gemini busy"); },
     download: async () => "",
     now: () => NOW,
+    pauseForPhotos: async () => {},
   };
   const queue = { secret: SECRET, add: async (line: string, body: string) => queued.push({ line, body }) };
   const receive = (MessageGroupId: string, body: string, attempt = 1) =>
@@ -72,4 +73,15 @@ test("A message that fails is tried again, and its own sender is told, not the o
   assert.equal(sent.length, 2);
   assert.match(sent[0], /^2: ⏳/);
   assert.match(sent[1], /^2: ⚠️ I could not finish/);
+});
+
+test("Photos sent together are noted before they wait in line, and answered once", async (t) => {
+  const { world, queued, sent, receive } = setUp(t);
+  world.readPhoto = async () => [];
+  for (const update_id of [1, 2, 3]) {
+    await receive(SECRET, JSON.stringify({ update_id, message: { photo: [{ file_id: `f${update_id}` }], chat: { id: 1, type: "private" } } }));
+  }
+  for (const { line, body } of [...queued]) await receive(line, body);
+  assert.deepEqual([queued.length, sent.length], [3, 1]);
+  assert.match(sent[0], /Photo 3:/);
 });

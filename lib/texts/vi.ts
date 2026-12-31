@@ -111,11 +111,16 @@ export const vi: Texts = {
     gaveUp: "⚠️ Mình chưa xử lý được tin nhắn này. Bạn hãy gửi lại sau nhé.",
     onlyPictures: "📷 Mình chỉ đọc được hình ảnh. Hãy gửi ảnh, hoặc nhập vé bằng tay.",
     photoLimit: (limit) =>
-      `📷 Hôm nay bạn đã gửi ${limit} ảnh, và đó là mức tối đa. Hãy nhập vé bằng tay, hoặc gửi lại ảnh này vào ngày mai.`,
+      `📷 Hôm nay bạn đã gửi ${limit} ảnh, và đó là mức tối đa. Hãy nhập vé bằng tay, hoặc gửi ảnh vào ngày mai.`,
     fullPhoto: (max, found) => `• Mình chỉ đọc ${max} trong số ${found} vé. Hãy gửi các vé còn lại bằng ảnh khác.`,
+    photoNumber: (position) => `Ảnh ${position}:`,
+    emptyPhoto: "• Mình không thấy vé nào trong ảnh.",
+    photoFailed: "• Mình không đọc được ảnh này. Bạn hãy gửi lại nhé.",
+    photoOverLimit: (limit) => `• Mình chưa đọc ảnh này, vì mỗi ngày chỉ được gửi tối đa ${limit} ảnh.`,
     onlyFirst: (max) => `• Mình chỉ đọc ${max} vé đầu tiên.`,
     notChecked: "❌ Không dò được:",
-    noTicketInPhoto: "📷 Mình không đọc được vé nào trong ảnh này. Hãy nhập vé bằng tay.",
+    noTicketInPhotos: (photos) =>
+      `📷 Mình không đọc được vé nào trong ${photos === 1 ? "ảnh này" : "các ảnh này"}. Hãy nhập vé bằng tay.`,
     nothingToAnswer: "Không có vé nào từ ảnh đang chờ bạn trả lời.",
     again: (answer) => `⚠️ Mình chưa xử lý được những vé này. Hãy trả lời "${answer}" lần nữa:`,
     dropped: "🗑 Đã bỏ:",
@@ -173,7 +178,7 @@ export const vi: Texts = {
         title: "📷 Dò vé bằng ảnh",
         text: [
           "1. Đặt vé phẳng, ở nơi đủ sáng. Một ảnh có thể chụp nhiều vé.",
-          "2. Gửi ảnh cho mình. Mình sẽ trả lời đã đọc được những gì và vé nào trúng.",
+          "2. Gửi ảnh cho mình, hoặc gửi nhiều ảnh cùng lúc để nhận một câu trả lời chung. Mình sẽ trả lời đã đọc được những gì và vé nào trúng.",
           '3. So từng chữ số với vé của bạn. Sau đó trả lời "có" để lưu, hoặc "không" để bỏ.',
           "",
           "Mình chỉ giữ vé trúng và vé còn đang chờ xổ.",

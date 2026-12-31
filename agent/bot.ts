@@ -2,12 +2,13 @@
 // outside comes in through Services.
 import { drawIsOver, lookup } from "../lib/lookup.ts";
 import {
-  answerOf, confirmMessage, describeAgain, readPhotoItems, reminder, sortPhotoTickets,
+  answerOf, confirmMessage, describeAgain, reminder, sortPhotoTickets,
   type Checked, type Held, type HeldAgain, type PhotoItem,
 } from "../lib/photos.ts";
 import { buildReport } from "../lib/results.ts";
 import type { Texts } from "../lib/texts/index.ts";
 import { combine, describeLot, exampleDates, parseTypedLine, ticketId, vietnamClock, type Lot, type Ticket } from "../lib/tickets.ts";
+import { describeProblems, MAX_TICKETS, photoFileIn, readPhotos, takePhotosTogether, type ArrivedPhoto, type Photo } from "./photos.ts";
 
 /**
  * confirm: read from a photo, waiting for "yes" or "no".
@@ -39,6 +40,12 @@ export type Store = {
   move(rows: Row[], status: Status, result: string): Promise<void>;
   /** Fails if the row has changed. */
   remove(row: Row): Promise<void>;
+  /** Notes a photo before its turn. One that is known already stays as it is. */
+  notePhoto(photo: Photo): Promise<void>;
+  /** The photos of the last day, in any order. Must include one noted a moment ago. */
+  arrivedPhotos(): Promise<ArrivedPhoto[]>;
+  /** Marks photos as covered by the answer to the photo with this id, noted before or not. */
+  answerTogether(photos: Photo[], id: string): Promise<void>;
   photoRead(id: string): Promise<PhotoItem[] | null>;
   keepPhotoRead(id: string, items: PhotoItem[]): Promise<void>;
   /** Counts a photo message, once however often it is delivered. False if the day's limit is reached. */
@@ -52,6 +59,12 @@ export type Services = {
   texts: Texts;
   /** Missing means no limit. */
   photosPerDay?: number;
+  /** The message is not tried again after this. */
+  isLastTry?: boolean;
+  /** How long reading all photos of one answer may take. Missing means the usual time. */
+  readingTimeMs?: number;
+  /** Gives other photos, sent at the same time, a moment to arrive. */
+  pauseForPhotos(): Promise<unknown>;
   /** Opens a Telegram file and lets the AI read it. */
   readPhoto(fileId: string): Promise<PhotoItem[]>;
   send(text: string): Promise<void>;
@@ -65,8 +78,6 @@ export type Message = {
   photo?: { file_id: string }[];
   document?: { file_id: string; mime_type?: string };
 };
-
-const MAX_TICKETS = 50;
 
 const bullets = (lots: Lot[]) => lots.map((lot) => `• ${describeLot(lot)}`);
 const total = (lots: Lot[]) => lots.reduce((sum, { quantity }) => sum + quantity, 0);
@@ -154,11 +165,9 @@ async function changeEach<T>(items: T[], change: (item: T) => Promise<void>): Pr
 
 /** id must be the same when the same message is delivered twice, so nothing is saved twice. */
 export async function handleMessage(id: string, message: Message, services: Services): Promise<void> {
-  if (message.photo?.length) return handlePhoto(id, message.photo.at(-1)!.file_id, services); // sizes go from small to large
-  if (message.document) {
-    if (message.document.mime_type?.startsWith("image/")) return handlePhoto(id, message.document.file_id, services);
-    return services.send(join([services.texts.answer.onlyPictures, helpFrom(services)]));
-  }
+  const fileId = photoFileIn(message);
+  if (fileId) return handlePhoto({ id, fileId }, services);
+  if (message.document) return services.send(join([services.texts.answer.onlyPictures, helpFrom(services)]));
   const answer = answerOf(message.text ?? "");
   if (answer === "yes") return handleYes(services);
   if (answer === "no") return handleNo(services);
@@ -166,33 +175,28 @@ export async function handleMessage(id: string, message: Message, services: Serv
 }
 
 /** Checks finished draws at once, holds wins and open tickets, and asks before saving. */
-async function handlePhoto(id: string, fileId: string, services: Services): Promise<void> {
+async function handlePhoto(photo: Photo, services: Services): Promise<void> {
   const { store, send, photosPerDay, texts } = services;
-  const { today } = vietnamClock(services.now());
-  let items = await store.photoRead(id);
-  if (!items) {
-    if (photosPerDay !== undefined && !(await store.countPhoto(id, { day: today, limit: photosPerDay }))) {
-      return send(join([texts.answer.photoLimit(photosPerDay), helpFrom(services)]));
-    }
-    items = await services.readPhoto(fileId);
-    await store.keepPhotoRead(id, items); // a retry must not pay for reading the photo again
-  }
+  const together = await takePhotosTogether(photo, services);
+  if (together.length === 0) return; // answered with an earlier photo
 
-  const { tickets, problems } = readPhotoItems(items.slice(0, MAX_TICKETS), today);
-  const found = items.length;
-  if (found > MAX_TICKETS) problems.push(({ answer }) => answer.fullPhoto(MAX_TICKETS, found));
-  const trouble = titled(texts.answer.notChecked, problems.map((problem) => problem(texts)));
-  if (tickets.length === 0) return send(join([texts.answer.noTicketInPhoto, trouble || helpFrom(services)]));
+  const photos = await readPhotos(together, services);
+  if (photosPerDay !== undefined && photos.every((p) => p.overLimit)) {
+    return send(join([texts.answer.photoLimit(photosPerDay), helpFrom(services)]));
+  }
+  const tickets = photos.flatMap((p) => p.tickets);
+  const trouble = titled(texts.answer.notChecked, describeProblems(photos, texts));
+  if (tickets.length === 0) return send(join([texts.answer.noTicketInPhotos(photos.length), trouble || helpFrom(services)]));
 
   const lots = combine(tickets.map((ticket) => ({ ticket, quantity: 1 })));
   const checked = await withWaiting(await check(lots, services), store);
-  const { held } = sortPhotoTickets(checked, texts); // only what this photo shows needs a "yes"
+  const { held } = sortPhotoTickets(checked, texts); // only what these photos show needs a "yes"
   const { report } = sortPhotoTickets(countWithWaiting(checked), texts);
   if (held.length === 0) {
     await send(join([report, trouble]));
     return closeWaiting(checked, services);
   }
-  await store.hold(held.map((h, i) => ({ ...h, id: `${id}-${i}`, status: "confirm" })));
+  await store.hold(held.map((h, i) => ({ ...h, id: `${photo.id}-${i}`, status: "confirm" })));
   const unconfirmed = (await store.open()).filter((r) => r.status === "confirm");
   await send(join([report, trouble, confirmMessage(await countSaved(groupByTicket(unconfirmed), store), texts)]));
   await closeWaiting(checked, services);

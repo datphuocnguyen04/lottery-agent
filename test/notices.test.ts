@@ -31,7 +31,7 @@ async function setUp(t: TestContext, everybody: Record<string, [Access, Language
     ticketsOf: (chat) => fileStore(join(folder, `${chat}.json`)),
     send: async (chat, text, { silent } = {}) => (reach(chat), void w.sent.push({ chat, text, silent })),
     setMenu: async (_, owner) => ("chat" in owner && reach(owner.chat), void w.menus.push(owner)),
-    readPhoto: async () => [], download: async () => "", now: () => new Date("2026-12-25T03:00:00Z"),
+    readPhoto: async () => [], download: async () => "", now: () => new Date("2026-12-25T03:00:00Z"), pauseForPhotos: async () => {},
   };
   return { w, world };
 }

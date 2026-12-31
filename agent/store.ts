@@ -1,5 +1,5 @@
 // Tickets and people in one DynamoDB table. The first part of every key is the group.
-//   Tickets of the owner: open, done, typed, photo. Of anyone else the same, with their chat ID in front: 123#open.
+//   Tickets of the owner: open, done, typed, photo, arrived. Of anyone else the same, with their chat ID in front: 123#open.
 //   Everyone who has asked to use the bot: people. What the bot remembers about them and the owner: settings.
 //   How the last checks of the watcher went: watcher.
 // Open and finished tickets live under two keys, so finding the open ones stays cheap however many finished
@@ -16,6 +16,7 @@ import type { FailedChecks } from "./notices.ts";
 import type { People, Person } from "./people.ts";
 
 const ONE_DAY = 86400;
+const MAX_IN_TRANSACTION = 100; // a limit of DynamoDB
 const PEOPLE = "people";
 const SETTINGS = "settings";
 const statusGroup = (status: Status) => (isOpen(status) ? "open" : "done");
@@ -102,7 +103,11 @@ export function dynamoStore(table: string, db: DynamoDBDocumentClient, guest?: s
     },
     async hold(rows) {
       const items = rows.map((row) => ({ group: groupOf(row.status), id: row.id, quantity: row.quantity, ...fieldsOf(row) }));
-      await db.send(new TransactWriteCommand({ TransactItems: items.map((Item) => ({ Put: { TableName: table, Item } })) }));
+      // Several photos can fill more than one transaction. A retry replaces the same rows, so it never counts one twice.
+      for (let i = 0; i < items.length; i += MAX_IN_TRANSACTION) {
+        const puts = items.slice(i, i + MAX_IN_TRANSACTION).map((Item) => ({ Put: { TableName: table, Item } }));
+        await db.send(new TransactWriteCommand({ TransactItems: puts }));
+      }
     },
     async addTyped(messageId, lots) {
       const once = { TableName: table, Item: { group: own("typed"), id: messageId, expiresAt: tomorrow() }, ConditionExpression: "attribute_not_exists(id)" };
@@ -120,6 +125,17 @@ export function dynamoStore(table: string, db: DynamoDBDocumentClient, guest?: s
     },
     async remove(row) {
       await db.send(new DeleteCommand(deletion(row)));
+    },
+    async notePhoto({ id, fileId }) {
+      const Item = { group: own("arrived"), id, fileId, expiresAt: tomorrow() };
+      await ifConditionHolds(db.send(new PutCommand({ TableName: table, Item, ConditionExpression: "attribute_not_exists(id)" })));
+    },
+    async arrivedPhotos() {
+      return (await itemsIn(own("arrived"), table, db)).map(({ id, fileId, answeredWith }) => ({ id, fileId, answeredWith }));
+    },
+    async answerTogether(photos, answeredWith) {
+      const items = photos.map(({ id, fileId }) => ({ group: own("arrived"), id, fileId, answeredWith, expiresAt: tomorrow() }));
+      await Promise.all(items.map((Item) => db.send(new PutCommand({ TableName: table, Item }))));
     },
     async photoRead(id) {
       const found = await db.send(new GetCommand({ TableName: table, Key: { group: own("photo"), id } }));

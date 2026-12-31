@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import type { Row } from "../agent/bot.ts";
 import { filePeople, fileStore } from "../agent/file-store.ts";
 import { checkFree, eveningDue, localBot } from "../agent/local.ts";
+import { PHOTO_PAUSE_MS } from "../agent/photos.ts";
 
 function place(t: { after(fn: () => void): void }): string {
   const folder = mkdtempSync(join(tmpdir(), "lottery-"));
@@ -56,7 +57,7 @@ test("A bot that is connected elsewhere is never taken away", async () => {
   await checkFree(bot(""));
 });
 
-function loop(t: Parameters<typeof place>[0], updates: object[], ownerChatId = "7") {
+function loop(t: Parameters<typeof place>[0], updates: { update_id: number }[], ownerChatId = "7") {
   const path = place(t);
   const ticketsOf = (chat: string) => openStore(`${path}-${chat}`);
   const sent: string[] = [];
@@ -66,8 +67,12 @@ function loop(t: Parameters<typeof place>[0], updates: object[], ownerChatId = "
     ownerChatId, ticketsOf, people: filePeople(path),
     readPhoto: async () => { throw new Error("Gemini busy"); }, download: async () => "",
     send: async (chat: string, text: string) => void sent.push(`${chat}: ${text}`), setMenu: async () => {}, now: () => NOW,
+    pauseForPhotos: async () => {},
   };
-  const bot = { call: async (_: string, body: object) => (asked.push(body), updates.splice(0) as never) };
+  // Like Telegram, gives every message until the next offset says that it is done.
+  const bot = {
+    call: async (_: string, body: { offset?: number }) => (asked.push(body), updates.filter((u) => u.update_id >= (body.offset ?? 0)) as never),
+  };
   return { world, store: ticketsOf(ownerChatId), sent, asked, pauses, round: localBot({ bot, world, pause: async (ms) => pauses.push(ms) }) };
 }
 
@@ -87,7 +92,7 @@ test("Messages: the owner's ticket is saved, a stranger has to wait, and Telegra
 test("Messages: a failure is tried three times, then the owner is told", async (t) => {
   const l = loop(t, [from(7, { photo: [{ file_id: "x" }] })]);
   await l.round();
-  assert.deepEqual(l.pauses, [60_000, 60_000]);
+  assert.deepEqual(l.pauses, [PHOTO_PAUSE_MS, 60_000, 60_000]);
   assert.match(l.sent.at(-1)!, /could not finish/);
 });
 
@@ -116,4 +121,19 @@ test("Evening: trouble with one person's tickets is tried again without repeatin
   await l.round();
   assert.equal(l.sent.length, 1);
   assert.match(l.sent[0], /^8: .*still waiting for your "yes" or "no"/);
+});
+
+test("Messages: several photos get one answer, even if Telegram gives the first one alone", async (t) => {
+  const updates = [{ ...from(7, { photo: [{ file_id: "a" }] }), update_id: 1 }];
+  const l = loop(t, updates);
+  l.world.readPhoto = async () => [] as never;
+  const push = l.pauses.push.bind(l.pauses);
+  l.pauses.push = (ms) => {
+    if (updates.length === 1) updates.push({ ...from(7, { photo: [{ file_id: "b" }] }), update_id: 2 });
+    return push(ms);
+  };
+  await l.round();
+  await l.round();
+  assert.equal(l.sent.length, 1);
+  assert.match(l.sent[0], /Photo 2:/);
 });

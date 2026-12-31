@@ -7,6 +7,7 @@ import { download } from "./download.ts";
 import { readPhotoWithGemini } from "./gemini.ts";
 import { tellNews } from "./notices.ts";
 import { fillMenus, type World } from "./people.ts";
+import { PHOTO_PAUSE_MS } from "./photos.ts";
 import { handleQueued, queueEvening, type Queue, type QueueRecord } from "./queue.ts";
 import { dynamoPeople, dynamoStore } from "./store.ts";
 import { telegram, type WebhookInfo } from "./telegram.ts";
@@ -47,6 +48,7 @@ function connectWorld({ botToken, geminiKey }: Keys): World {
     setMenu: bot.setMenu,
     download,
     now: () => new Date(),
+    pauseForPhotos: () => new Promise((r) => setTimeout(r, PHOTO_PAUSE_MS)),
   };
 }
 

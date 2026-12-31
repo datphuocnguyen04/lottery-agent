@@ -5,6 +5,7 @@ import { NEWS } from "../lib/texts/news.ts";
 import { exampleDates, vietnamClock } from "../lib/tickets.ts";
 import { countWaiting, eveningCheck, handleMessage, type Message, type Services, type Store } from "./bot.ts";
 import { guidePage, menuFor, otherLanguageLine, welcome, type MenuEntry } from "./guide.ts";
+import { photoFileIn } from "./photos.ts";
 import { UnreachableError } from "./telegram.ts";
 
 /** waiting: has asked, and the owner has not answered yet. */
@@ -32,7 +33,7 @@ export type Update = { update_id: number; message?: Incoming };
 /** One person, or everybody without a menu of their own whose app has this language. "" stands for any other. */
 export type MenuOwner = { chat: string } | { appLanguage: Language | "" };
 
-export type World = Pick<Services, "readPhoto" | "download" | "now"> & {
+export type World = Pick<Services, "readPhoto" | "download" | "now" | "pauseForPhotos"> & {
   ownerChatId: string;
   people: People;
   ticketsOf(chat: string): Store;
@@ -48,21 +49,41 @@ export const MAX_TRIES = 3; // the same as maxReceiveCount in the template
 const LONGEST_NAME = 40;
 const LANGUAGE_COMMANDS: Record<string, Language> = { "/vi": "vi", "/en": "en" };
 
-const servicesFor = (chat: string, texts: Texts, { ownerChatId, ticketsOf, send, readPhoto, download, now }: World): Services => ({
+const servicesFor = (chat: string, texts: Texts, { ownerChatId, ticketsOf, send, readPhoto, download, now, pauseForPhotos }: World): Services => ({
   store: ticketsOf(chat),
   texts,
   photosPerDay: chat === ownerChatId ? undefined : GUEST_PHOTOS_A_DAY,
   send: (text) => send(chat, text),
-  readPhoto, download, now,
+  readPhoto, download, now, pauseForPhotos,
 });
 
-/** One message from anybody who writes to the bot. */
-export async function handleUpdate({ update_id, message }: Update, world: World): Promise<void> {
+/** Undefined for somebody who has not asked. */
+const accessOf = async (chat: string, { ownerChatId, people }: World): Promise<Access | undefined> =>
+  chat === ownerChatId ? "allowed" : (await people.find(chat))?.access;
+
+/**
+ * Call it as soon as a message arrives, before those in front of it are answered: that is how photos sent together
+ * find each other. Never fails, because a photo that is not noted only gets an answer of its own.
+ */
+export async function noteArrival({ update_id, message }: Update, world: World): Promise<void> {
+  const fileId = message && photoFileIn(message);
+  if (!fileId) return;
+  const chat = String(message.chat.id);
+  try {
+    if ((await accessOf(chat, world)) !== "allowed") return; // nothing is stored for strangers
+    await world.ticketsOf(chat).notePhoto({ id: String(update_id), fileId });
+  } catch (error) {
+    console.warn("photo not noted, it gets its own answer:", (error as Error).message);
+  }
+}
+
+/** One message from anybody who writes to the bot. attempt: 1 for the first try. */
+export async function handleUpdate({ update_id, message }: Update, world: World, attempt = 1): Promise<void> {
   if (!message) return console.warn("ignored: not a message");
   const chat = String(message.chat.id);
   const isOwner = chat === world.ownerChatId;
   if (!isOwner && message.chat.type !== "private") return console.warn("ignored: not a private chat");
-  const access = isOwner ? "allowed" : (await world.people.find(chat))?.access;
+  const access = await accessOf(chat, world);
   if (access === "blocked") return console.warn("ignored: a blocked person");
 
   const text = message.text?.trim() ?? "";
@@ -70,7 +91,7 @@ export async function handleUpdate({ update_id, message }: Update, world: World)
   if (!access) return askOwner(message.chat, texts, world);
   if (access === "waiting") return world.send(chat, texts.people.stillWaiting);
   if (text.startsWith("/")) return world.send(chat, await answerCommand(text, { chat, texts }, world));
-  return handleMessage(String(update_id), message, servicesFor(chat, texts, world));
+  return handleMessage(String(update_id), message, { ...servicesFor(chat, texts, world), isLastTry: attempt >= MAX_TRIES });
 }
 
 /** The language of the first message's app, until the person chooses one. */

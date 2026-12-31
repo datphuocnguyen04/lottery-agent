@@ -1,7 +1,7 @@
 // One line per person in the queue. A message that fails is tried again later and holds up its line until then,
 // so nobody shares one. Telegram's messages all arrive in the same line and are handed on from there.
 import { timingSafeEqual } from "node:crypto";
-import { checkEvening, handleUpdate, reportFailure, userChats, type Update, type World } from "./people.ts";
+import { checkEvening, handleUpdate, noteArrival, reportFailure, userChats, type Update, type World } from "./people.ts";
 
 /** The body is an Update from Telegram, or in a person's own line a Task. */
 export type QueueRecord = { body: string; attributes: { MessageGroupId?: string; ApproximateReceiveCount: string } };
@@ -30,13 +30,14 @@ export async function handleQueued({ body, attributes }: QueueRecord, queue: Que
 
   const update = JSON.parse(body) as Update;
   if (!update.message) return console.warn("ignored: not a message");
+  await noteArrival(update, world);
   await handOn({ chat: String(update.message.chat.id), update }, queue);
 }
 
 async function doTask(task: Task, attempt: number, world: World): Promise<void> {
   if ("evening" in task) return checkEvening(task.chat, task.evening, world);
   try {
-    await handleUpdate(task.update, world);
+    await handleUpdate(task.update, world, attempt);
   } catch (error) {
     await reportFailure(attempt, task.update, world);
     throw error;
