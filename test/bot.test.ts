@@ -463,3 +463,31 @@ test("The daily limit is reached in the middle of several photos: the others are
   assert.equal(read.length, 1);
   assert.match(w.sent[0], /776550[^]*Photo 2:\n• Not read, because 1 photos a day/);
 });
+
+test("Photos that never finish reading: a clean failure first, then the others are answered in time", async () => {
+  const names = ["hangs", ...Array.from({ length: 7 }, (_, i) => `p${i}`)];
+  const { w, services, note, answer } = await album(Object.fromEntries(names.map((name) => [name, [WIN]])));
+  const { readPhoto } = services;
+  services.readPhoto = (fileId) => (fileId === "hangs" ? new Promise(() => {}) : readPhoto(fileId));
+  services.readingTimeMs = 300;
+  for (const i of names.keys()) await note(i);
+  await assert.rejects(answer(0), /no time left/);
+  assert.deepEqual(w.sent, []);
+  await answer(0, true);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0], /YOU WON on 7 tickets[^]*Photo 1:\n• I could not read this photo/);
+});
+
+test("Somebody who keeps sending photos does not wait for ever, and every photo is answered", async () => {
+  const names = Array.from({ length: 9 }, (_, i) => `p${i}`);
+  const { w, services, read, note, answer } = await album(Object.fromEntries(names.map((name) => [name, [LOSS]])));
+  await note(0);
+  let next = 1;
+  services.pauseForPhotos = async () => { if (next < names.length) await note(next++); };
+  await answer(0);
+  assert.equal(w.sent.length, 1);
+  while (next < names.length) await note(next++);
+  for (const i of names.keys()) if (i > 0) await answer(i);
+  assert.equal(w.sent.length, 2);
+  assert.deepEqual(read, names);
+});

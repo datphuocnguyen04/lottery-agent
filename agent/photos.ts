@@ -15,7 +15,10 @@ export type ArrivedPhoto = Photo & { answeredWith?: string };
 export const MAX_TICKETS = 50;
 /** How long no other photo may arrive before the answer is written. */
 export const PHOTO_PAUSE_MS = 3000;
-const MAX_TOGETHER = 20; // so that reading them all fits into the time of one Lambda run
+const MAX_PAUSES = 5; // somebody who keeps sending photos must not wait for ever
+const MAX_TOGETHER = 20;
+/** For all photos of one answer. A Lambda run that takes too long (Timeout in the template) ends without telling anybody. */
+const READING_TIME_MS = 80_000;
 const READ_AT_ONCE = 5; // pictures sent as files can be 20 MB each, and all of them are in memory
 
 /** The file of a photo, or of a picture sent as a file. */
@@ -32,10 +35,11 @@ export async function takePhotosTogether(photo: Photo, { store, pauseForPhotos }
   if (answeredWith) return [];
 
   let together = withUnanswered(photo, arrived);
-  for (let before = 0; together.length > before && together.length < MAX_TOGETHER; ) {
-    before = together.length;
+  for (let pauses = 0; pauses < MAX_PAUSES && together.length < MAX_TOGETHER; pauses++) {
+    const before = together.length;
     await pauseForPhotos();
     together = withUnanswered(photo, await store.arrivedPhotos());
+    if (together.length === before) break;
   }
   together = together.slice(0, MAX_TOGETHER); // the next one takes the rest
   await store.answerTogether(together, photo.id);
@@ -59,10 +63,7 @@ export type PhotoContent = { tickets: Ticket[]; problems: Say[]; overLimit?: boo
  * On the last try, a photo that still cannot be read does not keep the others from their answer.
  */
 export async function readPhotos(photos: Photo[], services: Services): Promise<PhotoContent[]> {
-  const results: PromiseSettledResult<PhotoContent>[] = [];
-  for (let i = 0; i < photos.length; i += READ_AT_ONCE) {
-    results.push(...(await Promise.allSettled(photos.slice(i, i + READ_AT_ONCE).map((photo) => readPhoto(photo, services)))));
-  }
+  const results = await readInTime(photos, services);
   const failure = results.find((r) => r.status === "rejected");
   const someWereRead = results.some((r) => r.status === "fulfilled" && !r.value.overLimit);
   if (failure && !(services.isLastTry && someWereRead)) throw failure.reason;
@@ -71,6 +72,30 @@ export async function readPhotos(photos: Photo[], services: Services): Promise<P
     console.error("photo left out of the answer:", (r.reason as Error).message);
     return { tickets: [], problems: [({ answer }) => answer.photoFailed] };
   });
+}
+
+/** A photo that is not read when the time is up counts as failed. */
+async function readInTime(photos: Photo[], services: Services): Promise<PromiseSettledResult<PhotoContent>[]> {
+  const tooLate: PromiseRejectedResult = { status: "rejected", reason: new Error("no time left to read this photo") };
+  const results: PromiseSettledResult<PhotoContent>[] = photos.map(() => tooLate);
+  let isTimeUp = false;
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      isTimeUp = true;
+      resolve();
+    }, services.readingTimeMs ?? READING_TIME_MS);
+  });
+  const waiting = photos.entries(); // shared, so a slow photo holds up only one of the readers
+  const readNext = async () => {
+    for (const [i, photo] of waiting) {
+      if (isTimeUp) return;
+      [results[i]] = await Promise.allSettled([readPhoto(photo, services)]);
+    }
+  };
+  await Promise.race([Promise.all(Array.from({ length: READ_AT_ONCE }, readNext)), timeUp]);
+  clearTimeout(timer);
+  return [...results]; // a copy, because a late reader may still write to the other one
 }
 
 async function readPhoto({ id, fileId }: Photo, services: Services): Promise<PhotoContent> {

@@ -61,6 +61,8 @@ export type Services = {
   photosPerDay?: number;
   /** The message is not tried again after this. */
   isLastTry?: boolean;
+  /** How long reading all photos of one answer may take. Missing means the usual time. */
+  readingTimeMs?: number;
   /** Gives other photos, sent at the same time, a moment to arrive. */
   pauseForPhotos(): Promise<unknown>;
   /** Opens a Telegram file and lets the AI read it. */
